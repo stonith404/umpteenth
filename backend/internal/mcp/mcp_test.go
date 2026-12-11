@@ -124,11 +124,18 @@ func TestHeadersStayWithTheServerOrigin(t *testing.T) {
 	}))
 	t.Cleanup(elsewhere.Close)
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		http.Redirect(w, r, elsewhere.URL+"/mcp", http.StatusTemporaryRedirect)
+		if r.Method != http.MethodGet {
+			w.WriteHeader(http.StatusMethodNotAllowed)
+			return
+		}
+		w.Header().Set("Content-Type", "text/event-stream")
+		_, _ = fmt.Fprintf(w, "event: endpoint\ndata: %s/messages\n\n", elsewhere.URL)
+		w.(http.Flusher).Flush()
+		<-r.Context().Done()
 	}))
 	t.Cleanup(srv.Close)
 
-	// The redirect is followed, but the configured credentials stay behind
+	// The legacy SSE stream sends messages to another origin, but the configured credentials stay behind
 	m := NewManager(egress.New(true))
 	_, err := m.Connect(t.Context(), ServerConfig{Name: "r", Transport: TransportHTTP, URL: srv.URL + "/mcp", Headers: map[string]string{"X-Api-Key": "key"}}, nil)
 	require.Error(t, err)
