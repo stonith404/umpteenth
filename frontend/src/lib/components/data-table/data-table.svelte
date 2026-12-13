@@ -546,11 +546,11 @@
 		return cn(
 			'bg-card sticky right-0 transition-colors',
 			element === 'head' ? 'z-2' : 'z-1',
-			element === 'cell' && clickable && 'group-hover/row:bg-layer',
+			element === 'cell' && clickable && 'group-hover/row:bg-accent',
 			element === 'cell' && 'group-data-[state=selected]/row:bg-muted',
 			overflowing &&
 				'before:to-card before:pointer-events-none before:absolute before:inset-y-0 before:-left-6 before:w-6 before:bg-linear-to-r before:from-transparent',
-			overflowing && element === 'cell' && clickable && 'group-hover/row:before:to-layer'
+			overflowing && element === 'cell' && clickable && 'group-hover/row:before:to-accent'
 		);
 	}
 </script>
