@@ -95,11 +95,13 @@ func TestMCPTellsClientsWhereToSignIn(t *testing.T) {
 		var metadata struct {
 			Resource             string   `json:"resource"`
 			AuthorizationServers []string `json:"authorization_servers"`
+			ScopesSupported      []string `json:"scopes_supported"`
 		}
 		require.NoError(t, json.NewDecoder(resp.Body).Decode(&metadata))
 		_ = resp.Body.Close()
 		assert.Equal(t, mcpResource, metadata.Resource, path)
 		assert.Equal(t, []string{issuer.URL}, metadata.AuthorizationServers, path)
+		assert.Equal(t, []string{"offline_access"}, metadata.ScopesSupported, path)
 	}
 
 	// A request without a token learns where the metadata is

@@ -84,9 +84,11 @@ func (m *Module) RegisterRoutes(mux *http.ServeMux, api huma.API, handler http.H
 			return fmt.Errorf("invalid MCP resource URL: %w", err)
 		}
 		opts.ResourceMetadataURL = u.Scheme + "://" + u.Host + metadataPrefix + u.Path
+
 		metadata := auth.ProtectedResourceMetadataHandler(&oauthex.ProtectedResourceMetadata{
 			Resource:               resource,
 			AuthorizationServers:   []string{m.deps.OAuthIssuer},
+			ScopesSupported:        []string{"offline_access"},
 			BearerMethodsSupported: []string{"header"},
 			ResourceName:           "Umpteenth",
 		})
