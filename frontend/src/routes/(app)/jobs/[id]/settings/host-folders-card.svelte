@@ -233,6 +233,10 @@
 			{:else if folders.length > 0}
 				<p class="text-muted-foreground text-sm">This job mounts no host folders</p>
 			{/if}
+			<!-- The backend checks mounts against the adapter's folders, and refuses with an error on the whole list -->
+			{#if $inputs.mounts.error}
+				<Field.Error>{$inputs.mounts.error}</Field.Error>
+			{/if}
 		</Field.Group>
 
 		{#snippet footer()}
