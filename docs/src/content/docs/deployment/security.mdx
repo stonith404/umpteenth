@@ -38,12 +38,34 @@ Umpteenth creates each sandbox with these settings:
 
 | Setting | Default |
 |---|---|
-| User | `agent` (uid 1000), or root when the job turns on **Run as root** |
+| User | `agent` (uid 1000), or root when an instance admin turns on **Run as root** for the job |
 | Capabilities | All dropped for `agent`, Docker's default set for root |
 | `no-new-privileges` | On, for root as well |
 | Limits | 1 CPU, 1024 MB of memory without swap, 256 processes and 15 minutes per run, see [Job settings](../../reference/job-settings/#sandbox) |
 | Disk | No limit, so a runaway job can fill the Docker host's disk |
 | Lifetime | The run's timeout plus 5 minutes |
+
+## Host folders
+
+A job can work on data outside its sandbox, such as a web root, audit logs or a database dump, when an operator lists the folder under `sandbox.folders` and an instance admin mounts it on the job.
+A sandbox never inherits a mount of the Umpteenth container: the folder is mounted into the run's own container or pod.
+
+Each entry is a path or a path with `:ro` or `:rw`, read-only without the suffix.
+With the `docker` adapter a path is a host path, and on Kubernetes it is `pvc_name/subpath`.
+The mode is the most a job may ask for, and an entry inside a read-only entry may allow more, so `/srv` may allow `ro` while `/srv/data` allows `rw`.
+No entry may sit inside a read-write entry, since a job that mounts the outer one could rewrite anything in it anyway.
+
+- Only **instance admins** grant a folder to a job, from the job's settings.
+  Any member who can run that job then uses it, including with run instructions, run input or a webhook token they minted, so grant only folders everyone who can run the job may work with.
+- The agent reaches the folder at `/ump/folders/<name>`, where read-only is enforced by the operating system.
+  A read-write folder lets a run delete, rewrite or leave behind anything in it, and no disk quota limits that.
+- Whatever the agent reads from a folder reaches the model provider like any other command output.
+- Umpteenth only checks that each path is inside a configured folder; it never resolves symlinks, and the engine or node resolves the path when the sandbox starts.
+  A read-write folder can therefore only be mounted as a whole, since a run could otherwise swap a subfolder for a symlink that the next mount follows out of the folder.
+  With Docker the folder must exist on the Docker engine's host and be readable, or writable for `rw`, by uid 1000, unless the job runs as root.
+  On Kubernetes the claim must exist before the run, and a `ReadWriteOnce` claim keeps concurrent runs on one node.
+- A job with a read-write folder gets no shadow run, since reflection would repeat its writes.
+  A folder the operator removes from the config stops being mounted, and the next run fails instead of running without it.
 
 ## Sandbox networks
 

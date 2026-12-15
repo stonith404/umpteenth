@@ -40,6 +40,37 @@ func testAdapter(t *testing.T, cfg Config) *Adapter {
 	return &Adapter{cfg: cfg, ns: "sandboxes", arch: "arm64", nodeSelector: selector, tolerations: tolerations}
 }
 
+func TestPodSpecMountsHostFolders(t *testing.T) {
+	a := testAdapter(t, Config{})
+	pod := a.podSpec("ump-run-4", sandbox.Spec{
+		RunID: "run-4", Image: "debian", AgentUser: sandbox.UserAgent, Network: sandbox.NetworkNone,
+		Mounts: []sandbox.Mount{
+			{Name: "www", Path: "backups/db/site", Mode: sandbox.ModeReadWrite},
+			{Name: "logs", Path: "backups/db/logs", Mode: sandbox.ModeReadOnly},
+		},
+	})
+
+	// Every mount is a volume of its own, so one claim can carry two folders under two names
+	require.Len(t, pod.Spec.Volumes, 3)
+	for i, want := range []struct{ claim, subPath, target string }{
+		{"backups", "db/site", "/ump/folders/www"},
+		{"backups", "db/logs", "/ump/folders/logs"},
+	} {
+		vol := pod.Spec.Volumes[i+1]
+		require.NotNil(t, vol.PersistentVolumeClaim)
+		assert.Equal(t, want.claim, vol.PersistentVolumeClaim.ClaimName)
+
+		m := pod.Spec.Containers[0].VolumeMounts[i+1]
+		assert.Equal(t, vol.Name, m.Name)
+		assert.Equal(t, want.target, m.MountPath)
+		assert.Equal(t, want.subPath, m.SubPath)
+	}
+	assert.False(t, pod.Spec.Containers[0].VolumeMounts[1].ReadOnly)
+	assert.True(t, pod.Spec.Containers[0].VolumeMounts[2].ReadOnly)
+	assert.False(t, pod.Spec.Volumes[1].PersistentVolumeClaim.ReadOnly)
+	assert.True(t, pod.Spec.Volumes[2].PersistentVolumeClaim.ReadOnly)
+}
+
 func TestPodSpecHardensTheSandbox(t *testing.T) {
 	a := testAdapter(t, Config{RuntimeClass: "gvisor", NodeSelector: []string{"pool=sandboxes"}})
 	pod := a.podSpec("ump-run-1", sandbox.Spec{RunID: "run-1", JobID: "job", WorkspaceID: "ws", Image: "debian", AgentUser: sandbox.UserAgent, Network: sandbox.NetworkInternet, TTL: time.Hour})
@@ -190,7 +221,8 @@ func TestContainerAddressFailsClosedWithoutClusterRanges(t *testing.T) {
 	assert.False(t, a.ContainerAddress(netip.MustParseAddr("93.184.216.34")))
 }
 
-func TestNetworkGateStartsClosedAndRetriesUnknownTarget(t *testing.T) {
+// fakeCluster writes a kubeconfig for an API server that only answers the version endpoint
+func fakeCluster(t *testing.T) string {
 	t.Setenv("KUBERNETES_SERVICE_HOST", "")
 	t.Setenv("KUBERNETES_SERVICE_PORT", "")
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -203,6 +235,28 @@ func TestNetworkGateStartsClosedAndRetriesUnknownTarget(t *testing.T) {
 	t.Cleanup(srv.Close)
 	config := filepath.Join(t.TempDir(), "config")
 	require.NoError(t, os.WriteFile(config, []byte("apiVersion: v1\nkind: Config\nclusters:\n- name: test\n  cluster:\n    server: "+srv.URL+"\ncontexts:\n- name: test\n  context:\n    cluster: test\ncurrent-context: test\n"), 0600))
+	return config
+}
+
+func TestFoldersNameAClaimAndASubpath(t *testing.T) {
+	config := fakeCluster(t)
+	adapter := func(folder string) error {
+		_, err := newAdapter(t.Context(), Config{InstanceID: "test", DefaultImage: "alpine", BrokerHost: "10.1.2.3", Kubeconfig: config, Folders: []sandbox.Folder{{Path: folder, Mode: sandbox.ModeReadOnly}}, Logger: slog.New(slog.DiscardHandler)})
+		return err
+	}
+
+	// Claim names are DNS subdomains, so they may contain dots
+	require.NoError(t, adapter("backups"))
+	require.NoError(t, adapter("backups.prod/db"))
+
+	// A host path, an invalid claim name or an unclean subpath is refused
+	for _, folder := range []string{"/var/www", "Backups/db", "backups/db/", "backups//db"} {
+		require.ErrorContains(t, adapter(folder), "pvc_name", folder)
+	}
+}
+
+func TestNetworkGateStartsClosedAndRetriesUnknownTarget(t *testing.T) {
+	config := fakeCluster(t)
 	a, err := newAdapter(t.Context(), Config{InstanceID: "test", DefaultImage: "alpine", BrokerHost: "10.1.2.3", Kubeconfig: config, RequireNetworkPolicy: true, Logger: slog.New(slog.DiscardHandler)})
 	require.NoError(t, err)
 	require.ErrorContains(t, a.networkProblem(), "not passed yet")

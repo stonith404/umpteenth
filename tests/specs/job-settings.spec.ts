@@ -312,6 +312,9 @@ test('Out-of-range limits show an error next to each field of the Sandbox card',
 test('Out-of-range limits are never stored, and saved limits and Run as root reach the next run', async ({
 	page
 }) => {
+	// Only an instance admin may turn on Run as root
+	await authUtil.signInAs(page, { admin: true });
+
 	// A job that already overrides the timeout, which clearing the field has to remove again
 	const job = await runUtil.createJob(page.request, 'Limits job');
 	const seeded = await page.request.patch(`/api/jobs/${job.id}`, {

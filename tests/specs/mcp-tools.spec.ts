@@ -420,6 +420,8 @@ test("A stdio server runs in the run's sandbox as the mcp user, and a root sandb
 		{ serverId: echo.id, allowedTools: null },
 		{ serverId: plain.id, allowedTools: null }
 	]);
+	// Only an instance admin may turn on Run as root
+	await authUtil.signInAs(page, { admin: true });
 	const patched = await page.request.patch(`/api/jobs/${job.id}`, { data: { runAsRoot: true } });
 	expect(((await patched.json()) as Job).runAsRoot).toBe(true);
 	const plainWhoami = mcpToolName('plain', 'whoami');
