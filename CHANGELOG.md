@@ -1,3 +1,30 @@
+## v0.6.0
+
+### Features
+
+- restyle the UI after the Cloudflare dashboard ([120a052](https://github.com/stonith404/umpteenth/commit/120a0521c266b1a47257a1658cfa165023297618) by @stonith404)
+- restyle page layouts, headers, toolbars and settings cards ([03cc828](https://github.com/stonith404/umpteenth/commit/03cc828e02092355d84dabc29f0d8c64565cea9c) by @stonith404)
+- Add host folders to jobs ([#27](https://github.com/stonith404/umpteenth/pull/27) by @dswd)
+
+### Bug Fixes
+
+- **mcp:** treat another issuer's OAuth metadata as no login when probing a server ([82ee574](https://github.com/stonith404/umpteenth/commit/82ee57466e06eb6de3b0366c0161b880131ebcf5) by @stonith404)
+- set run event IDs through huma's IDString instead of the deprecated ID ([0e79d7c](https://github.com/stonith404/umpteenth/commit/0e79d7ce1082c9c1787346f4f56612a5d7115031) by @stonith404)
+- let MCP clients stay signed in after the identity provider session ends ([06b9e8c](https://github.com/stonith404/umpteenth/commit/06b9e8c139a37da99699e8b735f387c5f50fdbaf) by @stonith404)
+- match the pinned actions cell's hover colour to its row ([4659d84](https://github.com/stonith404/umpteenth/commit/4659d840920d4dfaf0f0ca40d44ffaf70f270b7a) by @stonith404)
+
+### Other
+
+- find cards by their heading again alongside settings sections ([0c3de8b](https://github.com/stonith404/umpteenth/commit/0c3de8b8ebed90690bd08503310832f210a9cfd8) by @stonith404)
+
+### Dependencies
+
+- **deps:** Bump taiki-e/install-action ([#24](https://github.com/stonith404/umpteenth/pull/24) by @dependabot[bot])
+- **deps:** Bump the all-dependencies group with 3 updates ([#28](https://github.com/stonith404/umpteenth/pull/28) by @dependabot[bot])
+- **deps:** Bump the "all-dependencies" group with 5 updates across multiple ecosystems ([#29](https://github.com/stonith404/umpteenth/pull/29) by @dependabot[bot])
+- **deps:** Bump the "all-dependencies" group with 5 updates across multiple ecosystems ([#35](https://github.com/stonith404/umpteenth/pull/35) by @dependabot[bot])
+
+**Full Changelog**: https://github.com/stonith404/umpteenth/compare/v0.5.0...v0.6.0
 ## v0.5.0
 
 ### Features
