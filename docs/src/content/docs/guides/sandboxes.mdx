@@ -86,7 +86,7 @@ A root sandbox skips stdio MCP servers that have environment variables, since ro
 ## Host folders
 
 The **Host folders** card lists the folders outside the sandbox the job may work on, each mounted at `/ump/folders/<name>` for the whole run.
-Only an instance admin can add one, since a mount reaches data outside every sandbox: the folder has to be configured under `sandbox.folders` first, and the card offers the configured folders with an optional subfolder below the picked one.
+Only an instance admin can add one, since a mount reaches data outside every sandbox: the folder has to be configured under `sandbox.folders` first, and the card offers the configured folders with an optional subfolder below a read-only one.
 A **read-only** folder is enforced by the operating system, while **read-write** lets a run delete or rewrite anything in it and stays changed after the run ends.
 
 Members of the workspace see the card without its controls, so it always shows what the job reaches.

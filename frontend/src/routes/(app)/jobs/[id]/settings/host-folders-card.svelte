@@ -52,6 +52,8 @@
 		return base ? m.path.slice(base.length + 1) : m.path;
 	};
 	const modesOf = (m: JobMount) => (covering(m.path)?.mode === 'rw' ? ['ro', 'rw'] : ['ro']);
+	// A run could swap a subfolder of a read-write folder for a symlink, so the backend only mounts those as a whole
+	const wholeOnly = (m: JobMount) => covering(m.path)?.mode === 'rw';
 
 	// Suggests a name from the folder's last segment, e.g. /var/www/site becomes site
 	const slugOf = (path: string) =>
@@ -63,7 +65,8 @@
 
 	function pickBase(m: JobMount, base: string) {
 		const sub = subPathOf(m);
-		m.path = sub ? `${base}/${sub}` : base;
+		const writable = folders.find((f) => f.path === base)?.mode === 'rw';
+		m.path = sub && !writable ? `${base}/${sub}` : base;
 		if (!modesOf(m).includes(m.mode)) m.mode = 'ro';
 		if (!m.name.trim()) m.name = slugOf(m.path);
 	}
@@ -89,6 +92,8 @@
 			names.push(name);
 			if (!m.path) return 'Pick a folder';
 			if (!covering(m.path)) return 'Not inside a configured folder';
+			if (wholeOnly(m) && m.path !== baseOf(m))
+				return 'A read-write folder can only be mounted as a whole';
 			if (paths.includes(m.path)) return 'This folder is mounted twice';
 			paths.push(m.path);
 			return null;
@@ -183,7 +188,8 @@
 										id="mount-subpath-{i}"
 										value={subPathOf(mount)}
 										oninput={(e) => pickSubPath(mount, e.currentTarget.value)}
-										placeholder="site/assets"
+										placeholder={wholeOnly(mount) ? '' : 'site/assets'}
+										disabled={wholeOnly(mount)}
 										mono
 									/>
 								</Field.Field>

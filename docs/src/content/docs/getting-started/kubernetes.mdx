@@ -168,9 +168,9 @@ config:
       - backups/logs:ro
 ```
 
-An instance admin mounts a part of one on a job, and the agent reaches it at `/ump/folders/<name>`.
+An instance admin mounts one on a job, or a subfolder of a read-only one, and the agent reaches it at `/ump/folders/<name>`.
 A claim that doesn't exist fails the pod with `CreateContainerConfigError`, which the run reports.
-A subfolder that doesn't exist in the claim yet is created empty and owned by root, so set its owner to uid 1000 before a job writes there.
+A folder that doesn't exist in the claim yet is created empty and owned by root, so set its owner to uid 1000 before a job writes there.
 `ReadWriteOnce` claims keep concurrent runs on one node, so use `ReadWriteMany` while runs of different jobs may use the same folder at the same time.
 Umpteenth doesn't set `fsGroup`, since that would change the ownership of everything in the volume, so the folder has to be writable by uid 1000 unless the job runs as root.
 

@@ -76,6 +76,11 @@ func CheckMounts(folders []Folder, mounts []Mount) error {
 		if m.Mode == ModeReadWrite && folder.Mode != ModeReadWrite {
 			return fmt.Errorf("mount %q may not be read-write, %s is configured read-only", m.Name, folder.Path)
 		}
+
+		// The engine follows symlinks when it mounts a path, so a run could swap a subfolder of a read-write folder for a link out of it
+		if folder.Mode == ModeReadWrite && m.Path != folder.Path {
+			return fmt.Errorf("mount %q must mount %s itself, since a read-write folder can only be mounted as a whole", m.Name, folder.Path)
+		}
 	}
 	return nil
 }

@@ -61,6 +61,7 @@ No entry may sit inside a read-write entry, since a job that mounts the outer on
   A read-write folder lets a run delete, rewrite or leave behind anything in it, and no disk quota limits that.
 - Whatever the agent reads from a folder reaches the model provider like any other command output.
 - Umpteenth only checks that each path is inside a configured folder; it never resolves symlinks, and the engine or node resolves the path when the sandbox starts.
+  A read-write folder can therefore only be mounted as a whole, since a run could otherwise swap a subfolder for a symlink that the next mount follows out of the folder.
   With Docker the folder must exist on the Docker engine's host and be readable, or writable for `rw`, by uid 1000, unless the job runs as root.
   On Kubernetes the claim must exist before the run, and a `ReadWriteOnce` claim keeps concurrent runs on one node.
 - A job with a read-write folder gets no shadow run, since reflection would repeat its writes.

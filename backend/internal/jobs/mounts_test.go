@@ -35,7 +35,7 @@ func TestCheckMountsFollowsTheAdapterFolders(t *testing.T) {
 	}}
 	m := &Module{deps: Dependencies{SandboxInfo: func(context.Context) (sandbox.Info, error) { return info, nil }}}
 
-	require.NoError(t, m.checkMounts(t.Context(), []sandbox.Mount{{Name: "www", Path: "/var/www/site", Mode: sandbox.ModeReadWrite}}))
+	require.NoError(t, m.checkMounts(t.Context(), []sandbox.Mount{{Name: "www", Path: "/var/www", Mode: sandbox.ModeReadWrite}}))
 
 	// A folder the operator didn't configure, and a mode its base doesn't allow, are refused where the editor sees them
 	err := m.checkMounts(t.Context(), []sandbox.Mount{{Name: "secrets", Path: "/etc", Mode: sandbox.ModeReadOnly}})
