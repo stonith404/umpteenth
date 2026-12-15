@@ -32,6 +32,7 @@ import (
 
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
+	"k8s.io/apimachinery/pkg/util/validation"
 	"k8s.io/client-go/rest"
 	"k8s.io/client-go/tools/clientcmd"
 
@@ -217,7 +218,7 @@ func newAdapter(ctx context.Context, cfg Config) (*Adapter, error) {
 	}
 	for _, f := range cfg.Folders {
 		claim, _, _ := strings.Cut(f.Path, "/")
-		if !dnsLabel.MatchString(claim) || len(claim) > 253 || path.Clean(f.Path) != f.Path {
+		if len(validation.IsDNS1123Subdomain(claim)) > 0 || path.Clean(f.Path) != f.Path {
 			return nil, fmt.Errorf("kubernetes sandbox adapter: folder %q must be pvc_name or pvc_name/subpath, such as backups/db", f.Path)
 		}
 	}

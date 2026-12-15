@@ -221,7 +221,8 @@ func TestContainerAddressFailsClosedWithoutClusterRanges(t *testing.T) {
 	assert.False(t, a.ContainerAddress(netip.MustParseAddr("93.184.216.34")))
 }
 
-func TestNetworkGateStartsClosedAndRetriesUnknownTarget(t *testing.T) {
+// fakeCluster writes a kubeconfig for an API server that only answers the version endpoint
+func fakeCluster(t *testing.T) string {
 	t.Setenv("KUBERNETES_SERVICE_HOST", "")
 	t.Setenv("KUBERNETES_SERVICE_PORT", "")
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -234,6 +235,28 @@ func TestNetworkGateStartsClosedAndRetriesUnknownTarget(t *testing.T) {
 	t.Cleanup(srv.Close)
 	config := filepath.Join(t.TempDir(), "config")
 	require.NoError(t, os.WriteFile(config, []byte("apiVersion: v1\nkind: Config\nclusters:\n- name: test\n  cluster:\n    server: "+srv.URL+"\ncontexts:\n- name: test\n  context:\n    cluster: test\ncurrent-context: test\n"), 0600))
+	return config
+}
+
+func TestFoldersNameAClaimAndASubpath(t *testing.T) {
+	config := fakeCluster(t)
+	adapter := func(folder string) error {
+		_, err := newAdapter(t.Context(), Config{InstanceID: "test", DefaultImage: "alpine", BrokerHost: "10.1.2.3", Kubeconfig: config, Folders: []sandbox.Folder{{Path: folder, Mode: sandbox.ModeReadOnly}}, Logger: slog.New(slog.DiscardHandler)})
+		return err
+	}
+
+	// Claim names are DNS subdomains, so they may contain dots
+	require.NoError(t, adapter("backups"))
+	require.NoError(t, adapter("backups.prod/db"))
+
+	// A host path, an invalid claim name or an unclean subpath is refused
+	for _, folder := range []string{"/var/www", "Backups/db", "backups/db/", "backups//db"} {
+		require.ErrorContains(t, adapter(folder), "pvc_name", folder)
+	}
+}
+
+func TestNetworkGateStartsClosedAndRetriesUnknownTarget(t *testing.T) {
+	config := fakeCluster(t)
 	a, err := newAdapter(t.Context(), Config{InstanceID: "test", DefaultImage: "alpine", BrokerHost: "10.1.2.3", Kubeconfig: config, RequireNetworkPolicy: true, Logger: slog.New(slog.DiscardHandler)})
 	require.NoError(t, err)
 	require.ErrorContains(t, a.networkProblem(), "not passed yet")
