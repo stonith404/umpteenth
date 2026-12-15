@@ -80,7 +80,7 @@ func CheckMounts(folders []Folder, mounts []Mount) error {
 	return nil
 }
 
-// CoveringFolder returns the most specific configured folder covering p, so a narrower folder can be read-only within a writable one
+// CoveringFolder returns the most specific configured folder covering p, so a folder inside a read-only one can allow rw
 func CoveringFolder(folders []Folder, p string) (Folder, bool) {
 	var best Folder
 	found := false
@@ -108,6 +108,13 @@ func CheckFolders(folders []Folder) error {
 		case ModeReadOnly, ModeReadWrite:
 		default:
 			return fmt.Errorf("folder %q mode %q must be ro or rw", f.Path, f.Mode)
+		}
+
+		// A job that mounts a read-write folder can rewrite anything inside it, so a stricter folder in there would protect nothing
+		for _, outer := range folders {
+			if outer.Mode == ModeReadWrite && strings.HasPrefix(f.Path, outer.Path+"/") {
+				return fmt.Errorf("folder %q may not be inside the read-write folder %q", f.Path, outer.Path)
+			}
 		}
 	}
 	return nil

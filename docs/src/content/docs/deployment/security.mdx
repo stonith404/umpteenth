@@ -52,7 +52,8 @@ A sandbox never inherits a mount of the Umpteenth container: the folder is mount
 
 Each entry is a path or a path with `:ro` or `:rw`, read-only without the suffix.
 With the `docker` adapter a path is a host path, and on Kubernetes it is `pvc_name/subpath`.
-The mode is the most a job may ask for, and a subfolder of an entry may be narrower, so `/var` may allow `rw` while `/var/www` allows `ro`.
+The mode is the most a job may ask for, and an entry inside a read-only entry may allow more, so `/srv` may allow `ro` while `/srv/data` allows `rw`.
+No entry may sit inside a read-write entry, since a job that mounts the outer one could rewrite anything in it anyway.
 
 - Only **instance admins** grant a folder to a job, from the job's settings.
   Any member who can run that job then uses it, including with run instructions, run input or a webhook token they minted, so grant only folders everyone who can run the job may work with.
