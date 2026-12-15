@@ -119,9 +119,18 @@ func checkMountPermission(ctx context.Context, mounts []sandbox.Mount) error {
 	if len(mounts) == 0 {
 		return nil
 	}
+	return requireInstanceAdmin(ctx, "Only instance admins can grant host folders")
+}
+
+// checkRootPermission keeps Run as root with the instance admins, since root keeps the engine's default capabilities on the job's host folders
+func checkRootPermission(ctx context.Context) error {
+	return requireInstanceAdmin(ctx, "Only instance admins can change Run as root")
+}
+
+func requireInstanceAdmin(ctx context.Context, message string) error {
 	p, _ := principal.From(ctx)
 	if !p.InstanceAdmin {
-		return apperror.Forbidden("Only instance admins can grant host folders")
+		return apperror.Forbidden(message)
 	}
 	return nil
 }
@@ -130,6 +139,12 @@ func (m *Module) create(ctx context.Context, in *createInput) (*jobOutput, error
 	err := checkMountPermission(ctx, in.Body.Mounts)
 	if err != nil {
 		return nil, err
+	}
+	if in.Body.RunAsRoot {
+		err = checkRootPermission(ctx)
+		if err != nil {
+			return nil, err
+		}
 	}
 	job, err := m.createJob(ctx, principal.WorkspaceID(ctx), principal.UserIDPtr(ctx), in.Body)
 	if err != nil {
@@ -246,6 +261,14 @@ func (m *Module) applyPatch(ctx context.Context, wid, jobID string, edit func(*j
 	err = checkFieldNames(f.Spec)
 	if err != nil {
 		return false, err
+	}
+
+	// Only a changed Run as root needs an instance admin, so members keep saving the sandbox settings of a root job
+	if f.RunAsRoot != current.RunAsRoot {
+		err = checkRootPermission(ctx)
+		if err != nil {
+			return false, err
+		}
 	}
 
 	// Only a newly picked model or network is checked, so a job whose model or network was disabled since can still be edited

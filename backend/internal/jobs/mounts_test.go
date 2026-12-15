@@ -12,6 +12,7 @@ import (
 
 	"github.com/stonith404/umpteenth/backend/internal/principal"
 	"github.com/stonith404/umpteenth/backend/internal/sandbox"
+	"github.com/stonith404/umpteenth/backend/internal/testutil"
 )
 
 func TestCheckMountPermissionKeepsFoldersWithInstanceAdmins(t *testing.T) {
@@ -26,6 +27,24 @@ func TestCheckMountPermissionKeepsFoldersWithInstanceAdmins(t *testing.T) {
 	admin := principal.WithPrincipal(t.Context(), principal.Principal{InstanceAdmin: true})
 	require.NoError(t, checkMountPermission(admin, mounts))
 	require.NoError(t, checkMountPermission(member, nil))
+}
+
+func TestOnlyInstanceAdminsChangeRunAsRoot(t *testing.T) {
+	m, _, db := newTestModule(t)
+	wid := testutil.SeedWorkspace(t, db)
+	job, err := m.createJob(t.Context(), wid, nil, jobFields{Name: "n", Instruction: "i"})
+	require.NoError(t, err)
+	member := principal.WithPrincipal(t.Context(), principal.Principal{Role: principal.RoleOwner})
+	admin := principal.WithPrincipal(t.Context(), principal.Principal{InstanceAdmin: true})
+
+	// A member may not turn root on, while an instance admin may
+	err = m.patchJob(member, wid, job.ID, jobPatch{RunAsRoot: new(true)}.apply)
+	require.ErrorContains(t, err, "Run as root")
+	require.NoError(t, m.patchJob(admin, wid, job.ID, jobPatch{RunAsRoot: new(true)}.apply))
+
+	// A member still saves a root job when the patch leaves root as it is, but may not turn it off
+	require.NoError(t, m.patchJob(member, wid, job.ID, jobPatch{Name: new("renamed"), RunAsRoot: new(true)}.apply))
+	require.ErrorContains(t, m.patchJob(member, wid, job.ID, jobPatch{RunAsRoot: new(false)}.apply), "Run as root")
 }
 
 func TestCheckMountsFollowsTheAdapterFolders(t *testing.T) {

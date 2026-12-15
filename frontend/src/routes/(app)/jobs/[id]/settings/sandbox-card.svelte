@@ -15,12 +15,15 @@
 	let {
 		job,
 		settings,
-		networks = []
+		networks = [],
+		isAdmin = false
 	}: {
 		job: Job;
 		settings: WorkspaceSettings;
 		// The network policies the sandbox backend offers, empty when it couldn't be asked
 		networks?: string[];
+		// Only instance admins change Run as root
+		isAdmin?: boolean;
 	} = $props();
 
 	// The unrestricted network is up to the operator, but a job that already has it keeps showing it
@@ -161,10 +164,12 @@
 			</Field.Field>
 		{/if}
 		<Field.Field orientation="horizontal">
-			<Switch id="job-root" bind:checked={$inputs.runAsRoot.value} />
+			<Switch id="job-root" bind:checked={$inputs.runAsRoot.value} disabled={!isAdmin} />
 			<Field.Content>
 				<Field.Label for="job-root">Run as root</Field.Label>
-				<Field.Description>Lets the agent install system packages at runtime.</Field.Description>
+				<Field.Description>
+					Lets the agent install system packages at runtime. Only instance admins can change it.
+				</Field.Description>
 			</Field.Content>
 		</Field.Field>
 		<!-- Every limit may stay empty, so the set explains that once instead of marking six fields optional -->

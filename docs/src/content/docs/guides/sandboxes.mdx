@@ -80,6 +80,7 @@ To run the job on its base image again, click **Use the base image**, which remo
 ## Run as root
 
 **Run as root** in the **Sandbox** card runs the agent's commands and the playbook's scripts as root with Docker's default capabilities, so the agent can install system packages during a run.
+Only an instance admin can change it, since root reaches further into the job's [host folders](#host-folders) and the Docker host.
 Those packages disappear with the sandbox, and the agent installs them again next time, so a package the job always needs belongs in its Dockerfile.
 A root sandbox skips stdio MCP servers that have environment variables, since root could read them ([MCP servers](../mcp/#add-a-stdio-server)).
 

@@ -68,7 +68,12 @@
 			<SpecCard {job} />
 		{/key}
 		<ScheduleCard {job} />
-		<SandboxCard {job} settings={data.settings} networks={data.networks} />
+		<SandboxCard
+			{job}
+			settings={data.settings}
+			networks={data.networks}
+			isAdmin={data.user.isAdmin}
+		/>
 		<HostFoldersCard {job} folders={data.folders} isAdmin={data.user.isAdmin} />
 		<LearningCard {job} />
 

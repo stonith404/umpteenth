@@ -38,7 +38,7 @@ Umpteenth creates each sandbox with these settings:
 
 | Setting | Default |
 |---|---|
-| User | `agent` (uid 1000), or root when the job turns on **Run as root** |
+| User | `agent` (uid 1000), or root when an instance admin turns on **Run as root** for the job |
 | Capabilities | All dropped for `agent`, Docker's default set for root |
 | `no-new-privileges` | On, for root as well |
 | Limits | 1 CPU, 1024 MB of memory without swap, 256 processes and 15 minutes per run, see [Job settings](../../reference/job-settings/#sandbox) |
