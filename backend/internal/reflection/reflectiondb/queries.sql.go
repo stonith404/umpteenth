@@ -254,19 +254,24 @@ func (q *Queries) InsertSuggestion(ctx context.Context, arg InsertSuggestionPara
 }
 
 const listOpenSuggestions = `-- name: ListOpenSuggestions :many
-SELECT s.id, s.key, s.kind, s.text, s.limits, s.limits_before, s.run_id, r.number AS run_number, s.seen, s.created_at, s.updated_at
-FROM job_suggestions s LEFT JOIN runs r ON r.id = s.run_id AND r.workspace_id = s.workspace_id
-WHERE s.workspace_id = $1 AND s.job_id = $2 AND s.status = 'open'
+SELECT s.id, s.job_id, j.name AS job_name, j.limits AS job_limits, s.key, s.kind, s.text, s.limits, s.limits_before, s.run_id, r.number AS run_number, s.seen, s.created_at, s.updated_at
+FROM job_suggestions s JOIN jobs j ON j.id = s.job_id AND j.workspace_id = s.workspace_id
+  LEFT JOIN runs r ON r.id = s.run_id AND r.workspace_id = s.workspace_id
+WHERE s.workspace_id = $1 AND s.status = 'open' AND j.archived_at IS NULL
+  AND (CAST($2 AS TEXT) IS NULL OR s.job_id = CAST($2 AS TEXT))
 ORDER BY s.updated_at DESC, s.id DESC
 `
 
 type ListOpenSuggestionsParams struct {
 	WorkspaceID string
-	JobID       string
+	JobID       *string
 }
 
 type ListOpenSuggestionsRow struct {
 	ID           string
+	JobID        string
+	JobName      string
+	JobLimits    string
 	Key          string
 	Kind         string
 	Text         string
@@ -279,6 +284,7 @@ type ListOpenSuggestionsRow struct {
 	UpdatedAt    int64
 }
 
+// Without a job the list covers every job of the workspace
 func (q *Queries) ListOpenSuggestions(ctx context.Context, arg ListOpenSuggestionsParams) ([]ListOpenSuggestionsRow, error) {
 	rows, err := q.db.QueryContext(ctx, listOpenSuggestions, arg.WorkspaceID, arg.JobID)
 	if err != nil {
@@ -290,6 +296,9 @@ func (q *Queries) ListOpenSuggestions(ctx context.Context, arg ListOpenSuggestio
 		var i ListOpenSuggestionsRow
 		if err := rows.Scan(
 			&i.ID,
+			&i.JobID,
+			&i.JobName,
+			&i.JobLimits,
 			&i.Key,
 			&i.Kind,
 			&i.Text,

@@ -2,6 +2,7 @@
 	import { goto } from '$app/navigation';
 	import { page } from '$app/state';
 	import type { StatsOverview, StatsRange, StatsTotals } from '#lib/api/types.js';
+	import SuggestionList from '#lib/components/jobs/suggestion-list.svelte';
 	import PageHeader from '#lib/components/page-header.svelte';
 	import RelativeTime from '#lib/components/relative-time.svelte';
 	import { timeRanges } from '#lib/components/runs/date-range.js';
@@ -17,6 +18,7 @@
 	import { AGENT_FAILURE_PATTERN } from '#lib/components/runs/run-meta.js';
 	import { formatDuration, sentenceCase } from '#lib/utils/format-util.js';
 	import { localTimezone } from '#lib/utils/job-util.js';
+	import { openSuggestions } from '#lib/utils/open-suggestions.svelte.js';
 	import { tryCatch } from '#lib/utils/try-catch-util.js';
 	import { usageFormat } from '#lib/utils/usage-util.js';
 	import { subscribeWorkspaceEvents } from '#lib/utils/workspace-events.js';
@@ -37,6 +39,8 @@
 	const DEFAULT_RANGE = RANGES[1];
 	// Run changes arrive in bursts, one reload per burst is enough for a dashboard
 	const LIVE_RELOAD_DELAY_MS = 1500;
+	// A backlog of suggestions stays this short until the user asks for all of it, so it doesn't push the lists below off the screen
+	const COLLAPSED_SUGGESTIONS = 5;
 	// A first load faster than this goes straight to the figures or the welcome, without flashing the skeleton of a page it may not become
 	const SKELETON_DELAY_MS = 200;
 
@@ -133,6 +137,9 @@
 	const trend = $derived(
 		(usage.unit === 'tokens' ? overview?.gettingLeaner : overview?.gettingCheaper) ?? []
 	);
+
+	const suggestions = $derived(openSuggestions.items);
+	let showAllSuggestions = $state(false);
 
 	// The last 24 hours come in hourly buckets and the longer ranges in days, and until the first response the range decides
 	const hourly = $derived(overview ? overview.bucket === 'hour' : range.value === '24h');
@@ -425,7 +432,7 @@
 			</Card.Root>
 		</section>
 
-		<!-- Runs in progress get a full-width card on top while there are any, so the two lists below keep the width their names need -->
+		<!-- Runs in progress and suggestions get full-width cards on top while there are any, so the two lists below keep the width their names need -->
 		<section class="grid gap-4 md:grid-cols-2" aria-label="Runs">
 			{#if running.length > 0}
 				<Card.Root data-testid="running-now" class="md:col-span-2">
@@ -456,6 +463,36 @@
 								</li>
 							{/each}
 						</ul>
+					</Card.Content>
+				</Card.Root>
+			{/if}
+
+			<!-- The fix for a failure often waits in a suggestion, so they come right before the failures -->
+			{#if suggestions.length > 0}
+				<Card.Root data-testid="suggestions" class="md:col-span-2">
+					<Card.Header>
+						<Card.Title>Suggestions</Card.Title>
+						<Card.Description>
+							{suggestions.length} open, for changes only you can make
+						</Card.Description>
+					</Card.Header>
+					<Card.Content>
+						<SuggestionList
+							suggestions={showAllSuggestions
+								? suggestions
+								: suggestions.slice(0, COLLAPSED_SUGGESTIONS)}
+							showJob
+						/>
+						{#if !showAllSuggestions && suggestions.length > COLLAPSED_SUGGESTIONS}
+							<Button
+								size="sm"
+								variant="outline"
+								class="mt-4"
+								onclick={() => (showAllSuggestions = true)}
+							>
+								Show all {suggestions.length}
+							</Button>
+						{/if}
 					</Card.Content>
 				</Card.Root>
 			{/if}

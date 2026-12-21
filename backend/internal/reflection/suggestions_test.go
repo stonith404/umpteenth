@@ -361,11 +361,41 @@ func TestApplyAndDismissSuggestion(t *testing.T) {
 	assert.Equal(t, SuggestionOpen, status(other))
 
 	// The list holds only the job's suggestions that still wait for a decision
-	out, err := m.listSuggestions(ctx, &jobIDInput{ID: jobID})
+	out, err := m.listJobSuggestions(ctx, &jobIDInput{ID: jobID})
 	require.NoError(t, err)
 	require.Len(t, out.Body, 1)
 	assert.Equal(t, retry, out.Body[0].ID)
 	assert.Equal(t, &playbook.LimitChange{CPUs: new(4.0)}, out.Body[0].Limits)
+}
+
+func TestListSuggestionsOfEveryJob(t *testing.T) {
+	db := testutil.NewDatabaseForTest(t)
+	wid := testutil.SeedWorkspace(t, db)
+	limitsJob := testutil.SeedJob(t, db, wid, "skip")
+	testutil.Exec(t, db, `UPDATE jobs SET name = 'Release notes', limits = '{"memoryMb":2048,"maxCostUsd":3}' WHERE id = $1`, limitsJob)
+	instructionJob := testutil.SeedJob(t, db, wid, "skip")
+	limits := seedSuggestion(t, db, wid, limitsJob, "limits", "limits", SuggestionOpen, nil, new(`{"memoryMb":4096}`))
+	instruction := seedSuggestion(t, db, wid, instructionJob, "email_on_weekends", "instruction", SuggestionOpen, nil, nil)
+	testutil.Exec(t, db, `UPDATE job_suggestions SET updated_at = updated_at + 1000 WHERE id = $1`, limits)
+
+	// Resolved suggestions and those of archived jobs or other workspaces have nobody waiting for them here
+	seedSuggestion(t, db, wid, limitsJob, "token_scope", "credentials", SuggestionDone, nil, nil)
+	archivedJob := testutil.SeedJob(t, db, wid, "skip")
+	testutil.Exec(t, db, `UPDATE jobs SET archived_at = 1 WHERE id = $1`, archivedJob)
+	seedSuggestion(t, db, wid, archivedJob, "limits", "limits", SuggestionOpen, nil, new(`{"cpus":4}`))
+	otherWid := testutil.SeedWorkspace(t, db)
+	seedSuggestion(t, db, otherWid, testutil.SeedJob(t, db, otherWid, "skip"), "limits", "limits", SuggestionOpen, nil, new(`{"cpus":4}`))
+
+	// Each suggestion names its job, and carries the job's own limits to compare the suggested ones with
+	m := newModule(db, nil, nil, runner.JobConfig{})
+	out, err := m.listSuggestions(principal.WithPrincipal(t.Context(), principal.Principal{WorkspaceID: wid}), nil)
+	require.NoError(t, err)
+	require.Len(t, out.Body, 2)
+	assert.Equal(t, limits, out.Body[0].ID)
+	assert.Equal(t, limitsJob, out.Body[0].JobID)
+	assert.Equal(t, "Release notes", out.Body[0].JobName)
+	assert.Equal(t, &playbook.LimitChange{MemoryMB: new(2048)}, out.Body[0].JobLimits)
+	assert.Equal(t, instruction, out.Body[1].ID)
 }
 
 func TestReflectionInputListsLimitsAndSecretNames(t *testing.T) {

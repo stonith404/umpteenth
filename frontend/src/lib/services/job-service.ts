@@ -107,6 +107,9 @@ export default class JobService extends APIService {
 		(await this.unwrap(this.api.GET('/api/jobs/{id}/suggestions', { params: { path: { id } } }))) ??
 		[];
 
+	// The open suggestions of every job in the workspace, newest first
+	openSuggestions = async () => (await this.unwrap(this.api.GET('/api/suggestions'))) ?? [];
+
 	// Marks a suggestion as done, and a limits suggestion first sets the job's limits it names
 	applySuggestion = (id: string, suggestionId: string) =>
 		this.unwrap(

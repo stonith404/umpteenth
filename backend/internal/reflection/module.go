@@ -139,7 +139,8 @@ func (m *Module) RegisterRoutes(api huma.API, auth huma.Middlewares) {
 	httpserver.Register(api, learn, auth, m.learn)
 
 	// Suggestions are changes only the owner can make, so they belong to the job rather than to its playbook
-	httpserver.Register(api, httpserver.Describe(httpserver.Operation("list-job-suggestions", http.MethodGet, "/api/jobs/{id}/suggestions", "Jobs"), "Lists the open changes reflection suggested to the job's owner, such as more memory, a token scope or a clearer instruction, newest first."), auth, m.listSuggestions)
+	httpserver.Register(api, httpserver.Describe(httpserver.Operation("list-suggestions", http.MethodGet, "/api/suggestions", "Jobs"), "Lists the open suggestions of every job in the workspace, newest first."), auth, m.listSuggestions)
+	httpserver.Register(api, httpserver.Describe(httpserver.Operation("list-job-suggestions", http.MethodGet, "/api/jobs/{id}/suggestions", "Jobs"), "Lists the open changes reflection suggested to the job's owner, such as more memory, a token scope or a clearer instruction, newest first."), auth, m.listJobSuggestions)
 	httpserver.Register(api, httpserver.Describe(httpserver.Operation("apply-job-suggestion", http.MethodPost, "/api/jobs/{id}/suggestions/{suggestionId}/apply", "Jobs"), "Marks an open suggestion as done, and for a limits suggestion first sets the job's limits it names, keeping any of them someone changed by hand since it was raised."), auth, m.applySuggestion)
 	httpserver.Register(api, httpserver.Describe(httpserver.Operation("dismiss-job-suggestion", http.MethodPost, "/api/jobs/{id}/suggestions/{suggestionId}/dismiss", "Jobs"), "Dismisses an open suggestion, so reflection doesn't raise its subject again for 30 days."), auth, m.dismissSuggestion)
 }

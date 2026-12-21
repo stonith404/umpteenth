@@ -83,6 +83,12 @@ Reflection can't change a job's limits, secrets or instruction, so if a run show
 It asks for more memory after a command ran out of it, for example, or for a token with the `workflow` scope a push needs.
 If the instruction leaves open whether a side effect such as an email happens, or a template the job uses contradicts the instruction, reflection asks which reading applies.
 
+Open suggestions wait on the job's **Overview** and, together with those of every other job, on the [Dashboard](../runs/#the-dashboard).
+A light bulb next to **Jobs** in the sidebar counts them.
+**Apply** sets suggested limits for you.
+For secrets and instructions, you make the change yourself and click **Mark as done**.
+**Dismiss** closes a suggestion and keeps reflection from raising its subject again for 30 days.
+
 ## Graduation
 
 A job graduates when reflection writes it a main script.

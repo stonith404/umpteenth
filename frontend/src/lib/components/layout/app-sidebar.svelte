@@ -7,10 +7,12 @@
 	import * as Sidebar from '#lib/components/ui/sidebar/index.js';
 	import { isNavItemActive, navGroups, secondaryNav, type NavItem } from '#lib/navigation.js';
 	import RunService from '#lib/services/run-service.js';
+	import { openSuggestions } from '#lib/utils/open-suggestions.svelte.js';
 	import { tryCatch } from '#lib/utils/try-catch-util.js';
 	import { subscribeWorkspaceEvents } from '#lib/utils/workspace-events.js';
 	import { cn } from '#lib/utils/style.js';
 	import CaretRightIcon from 'phosphor-svelte/lib/CaretRight';
+	import LightbulbIcon from 'phosphor-svelte/lib/Lightbulb';
 	import MagnifyingGlassIcon from 'phosphor-svelte/lib/MagnifyingGlass';
 	import { onMount } from 'svelte';
 	import { commandPalette } from './command-palette.svelte';
@@ -29,7 +31,11 @@
 	// A sidebar covering the page gets out of the way of any new page, also one reached from the command palette or the browser's back button
 	// Shallow navigations such as switching a tab only change the URL hash, so they leave the sidebar open
 	afterNavigate(({ shallow }) => {
-		if (!shallow) sidebar.dismiss();
+		if (shallow) return;
+		sidebar.dismiss();
+
+		// No event reports a resolved suggestion or a renamed or deleted job, so every new page brings the suggestions up to date
+		void openSuggestions.refresh();
 	});
 
 	// The palette opens with ⌘K on Apple devices and Ctrl+K elsewhere, so the hint names the key people actually press
@@ -50,7 +56,7 @@
 		runningJobs = new Set(result.data.items.map((run) => run.jobId)).size;
 	}
 
-	// The count follows the workspace's live run events, and reloads after a dropped connection or a workspace switch
+	// The counts follow the workspace's live events, and reload after a dropped connection or a workspace switch
 	onMount(() => {
 		let timer: ReturnType<typeof setTimeout> | undefined;
 		void loadRunningJobs();
@@ -59,7 +65,14 @@
 				clearTimeout(timer);
 				timer = setTimeout(loadRunningJobs, RUNNING_REFRESH_DELAY_MS);
 			},
-			onReconnect: () => void loadRunningJobs()
+			// A finished reflection may have raised suggestions
+			onReflection: (event) => {
+				if (event.status !== 'pending') void openSuggestions.refresh();
+			},
+			onReconnect: () => {
+				void loadRunningJobs();
+				void openSuggestions.refresh();
+			}
 		});
 		return () => {
 			unsubscribe();
@@ -129,14 +142,29 @@
 							<a href={item.href} aria-current={active ? 'page' : undefined} {...props}>
 								<item.icon />
 								<span>{item.label}</span>
-								{#if item.href === '/jobs' && runningJobs > 0}
+								{#if item.href === '/jobs'}
+									{@const suggestionCount = openSuggestions.items.length}
 									<span
-										class="text-muted-foreground ml-auto flex items-center gap-1.5 text-xs font-normal tabular-nums"
-										aria-label={`${runningJobs} running`}
+										class="text-muted-foreground ml-auto flex items-center gap-2.5 text-xs font-normal tabular-nums"
 									>
-										<!-- A still cell of the Signal mark rather than a pulse, so the sidebar stays calm while jobs run for minutes -->
-										<span class="bg-brand size-1.5" aria-hidden="true"></span>
-										{runningJobs}
+										{#if suggestionCount > 0}
+											<span
+												class="flex items-center gap-1"
+												aria-label="{suggestionCount} open {suggestionCount === 1
+													? 'suggestion'
+													: 'suggestions'}"
+											>
+												<LightbulbIcon class="size-3.5!" aria-hidden="true" />
+												{suggestionCount}
+											</span>
+										{/if}
+										{#if runningJobs > 0}
+											<span class="flex items-center gap-1.5" aria-label={`${runningJobs} running`}>
+												<!-- A still cell of the Signal mark rather than a pulse, so the sidebar stays calm while jobs run for minutes -->
+												<span class="bg-brand size-1.5" aria-hidden="true"></span>
+												{runningJobs}
+											</span>
+										{/if}
 									</span>
 								{/if}
 							</a>

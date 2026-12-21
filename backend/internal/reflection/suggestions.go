@@ -155,6 +155,9 @@ func parseLimits(raw *string) *playbook.LimitChange {
 // SuggestionDto is a change reflection suggested to the job's owner
 type SuggestionDto struct {
 	ID           string                `json:"id"`
+	JobID        string                `json:"jobId"`
+	JobName      string                `json:"jobName"`
+	JobLimits    *playbook.LimitChange `json:"jobLimits,omitempty" doc:"The limits the job itself sets now, without the ones it takes from the workspace"`
 	Kind         string                `json:"kind" enum:"limits,credentials,instruction"`
 	Key          string                `json:"key" doc:"The suggestion's subject, which later runs that raise it again update"`
 	Text         string                `json:"text" doc:"What to change and what in the run showed it, written by reflection"`
@@ -175,21 +178,31 @@ type suggestionsOutput struct {
 	Body []SuggestionDto
 }
 
-// listSuggestions lists the job's open suggestions, newest first
-func (m *Module) listSuggestions(ctx context.Context, in *jobIDInput) (*suggestionsOutput, error) {
-	wid := principal.WorkspaceID(ctx)
-	err := m.deps.JobEditor.JobExists(ctx, wid, in.ID)
+// listJobSuggestions lists the job's open suggestions, newest first
+func (m *Module) listJobSuggestions(ctx context.Context, in *jobIDInput) (*suggestionsOutput, error) {
+	err := m.deps.JobEditor.JobExists(ctx, principal.WorkspaceID(ctx), in.ID)
 	if err != nil {
 		return nil, err
 	}
-	rows, err := m.queries.ListOpenSuggestions(ctx, reflectiondb.ListOpenSuggestionsParams{WorkspaceID: wid, JobID: in.ID})
+	return m.openSuggestions(ctx, &in.ID)
+}
+
+// listSuggestions lists the open suggestions of all the workspace's jobs, newest first
+func (m *Module) listSuggestions(ctx context.Context, _ *struct{}) (*suggestionsOutput, error) {
+	return m.openSuggestions(ctx, nil)
+}
+
+// openSuggestions loads the open suggestions of one job, or of every job in the workspace when jobID is nil
+func (m *Module) openSuggestions(ctx context.Context, jobID *string) (*suggestionsOutput, error) {
+	rows, err := m.queries.ListOpenSuggestions(ctx, reflectiondb.ListOpenSuggestionsParams{WorkspaceID: principal.WorkspaceID(ctx), JobID: jobID})
 	if err != nil {
 		return nil, fmt.Errorf("failed to list suggestions: %w", err)
 	}
 	out := &suggestionsOutput{Body: make([]SuggestionDto, len(rows))}
 	for i, r := range rows {
 		out.Body[i] = SuggestionDto{
-			ID: r.ID, Kind: r.Kind, Key: r.Key, Text: r.Text, Limits: parseLimits(r.Limits), LimitsBefore: parseLimits(r.LimitsBefore),
+			ID: r.ID, JobID: r.JobID, JobName: r.JobName, JobLimits: parseLimits(&r.JobLimits),
+			Kind: r.Kind, Key: r.Key, Text: r.Text, Limits: parseLimits(r.Limits), LimitsBefore: parseLimits(r.LimitsBefore),
 			RunID: r.RunID, RunNumber: r.RunNumber, Seen: r.Seen, CreatedAt: r.CreatedAt, UpdatedAt: r.UpdatedAt,
 		}
 	}

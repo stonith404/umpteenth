@@ -4011,6 +4011,16 @@
 					"id": {
 						"type": "string"
 					},
+					"jobId": {
+						"type": "string"
+					},
+					"jobLimits": {
+						"$ref": "#/components/schemas/LimitChange",
+						"description": "The limits the job itself sets now, without the ones it takes from the workspace"
+					},
+					"jobName": {
+						"type": "string"
+					},
 					"key": {
 						"description": "The suggestion's subject, which later runs that raise it again update",
 						"type": "string"
@@ -4052,6 +4062,8 @@
 				},
 				"required": [
 					"id",
+					"jobId",
+					"jobName",
 					"kind",
 					"key",
 					"text",
@@ -9651,6 +9663,38 @@
 					}
 				},
 				"tags": ["Stats"]
+			}
+		},
+		"/api/suggestions": {
+			"get": {
+				"description": "Lists the open suggestions of every job in the workspace, newest first.",
+				"operationId": "list-suggestions",
+				"responses": {
+					"200": {
+						"content": {
+							"application/json": {
+								"schema": {
+									"items": {
+										"$ref": "#/components/schemas/SuggestionDto"
+									},
+									"type": ["array", "null"]
+								}
+							}
+						},
+						"description": "OK"
+					},
+					"default": {
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/Body"
+								}
+							}
+						},
+						"description": "Error"
+					}
+				},
+				"tags": ["Jobs"]
 			}
 		},
 		"/api/system/info": {

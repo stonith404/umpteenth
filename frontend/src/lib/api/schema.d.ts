@@ -1265,6 +1265,23 @@ export interface paths {
 		patch?: never;
 		trace?: never;
 	};
+	'/api/suggestions': {
+		parameters: {
+			query?: never;
+			header?: never;
+			path?: never;
+			cookie?: never;
+		};
+		/** @description Lists the open suggestions of every job in the workspace, newest first. */
+		get: operations['list-suggestions'];
+		put?: never;
+		post?: never;
+		delete?: never;
+		options?: never;
+		head?: never;
+		patch?: never;
+		trace?: never;
+	};
 	'/api/system/info': {
 		parameters: {
 			query?: never;
@@ -3050,6 +3067,10 @@ export interface components {
 			/** Format: int64 */
 			createdAt: number;
 			id: string;
+			jobId: string;
+			/** @description The limits the job itself sets now, without the ones it takes from the workspace */
+			jobLimits?: components['schemas']['LimitChange'];
+			jobName: string;
 			/** @description The suggestion's subject, which later runs that raise it again update */
 			key: string;
 			/** @enum {string} */
@@ -6712,6 +6733,35 @@ export interface operations {
 				};
 				content: {
 					'application/json': components['schemas']['OverviewOutputBody'];
+				};
+			};
+			/** @description Error */
+			default: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/json': components['schemas']['Body'];
+				};
+			};
+		};
+	};
+	'list-suggestions': {
+		parameters: {
+			query?: never;
+			header?: never;
+			path?: never;
+			cookie?: never;
+		};
+		requestBody?: never;
+		responses: {
+			/** @description OK */
+			200: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/json': components['schemas']['SuggestionDto'][] | null;
 				};
 			};
 			/** @description Error */

@@ -49,9 +49,12 @@ SELECT CAST(COALESCE(SUM(cost + reflection_cost + verify_cost), 0) AS BIGINT) FR
 WHERE workspace_id = sqlc.arg(workspace_id) AND queued_at >= sqlc.arg(since);
 
 -- name: ListOpenSuggestions :many
-SELECT s.id, s.key, s.kind, s.text, s.limits, s.limits_before, s.run_id, r.number AS run_number, s.seen, s.created_at, s.updated_at
-FROM job_suggestions s LEFT JOIN runs r ON r.id = s.run_id AND r.workspace_id = s.workspace_id
-WHERE s.workspace_id = sqlc.arg(workspace_id) AND s.job_id = sqlc.arg(job_id) AND s.status = 'open'
+-- Without a job the list covers every job of the workspace
+SELECT s.id, s.job_id, j.name AS job_name, j.limits AS job_limits, s.key, s.kind, s.text, s.limits, s.limits_before, s.run_id, r.number AS run_number, s.seen, s.created_at, s.updated_at
+FROM job_suggestions s JOIN jobs j ON j.id = s.job_id AND j.workspace_id = s.workspace_id
+  LEFT JOIN runs r ON r.id = s.run_id AND r.workspace_id = s.workspace_id
+WHERE s.workspace_id = sqlc.arg(workspace_id) AND s.status = 'open' AND j.archived_at IS NULL
+  AND (CAST(sqlc.narg(job_id) AS TEXT) IS NULL OR s.job_id = CAST(sqlc.narg(job_id) AS TEXT))
 ORDER BY s.updated_at DESC, s.id DESC;
 
 -- name: SuggestionsForReflection :many

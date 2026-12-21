@@ -2,7 +2,7 @@ import { expect, test, type APIRequestContext } from '@playwright/test';
 import authUtil from '../utils/auth.util';
 import { cleanupBackend } from '../utils/cleanup.util';
 import runUtil from '../utils/run.util';
-import { pageHeaderMeta, toast } from '../utils/ui.util';
+import { gotoListening, pageHeaderMeta, toast } from '../utils/ui.util';
 
 const { finish, reflection } = runUtil;
 
@@ -103,4 +103,77 @@ test('Reflection suggestions wait on the job overview until someone applies or d
 	await page.goto(`/runs/${second.runId}?tab=learned`);
 	await expect(page.getByText('Rejected', { exact: true })).toBeVisible();
 	await expect(page.getByText(/the owner dismissed this suggestion lately/)).toBeVisible();
+});
+
+test('The dashboard lists the open suggestions of every job until someone resolves them', async ({
+	page
+}) => {
+	// Two jobs wait for their owner, one for more memory and one for a decision on its instruction
+	const build = await runUtil.createJob(page.request, 'Nightly build', {
+		instruction: 'Build the project.',
+		selfImprove: true,
+		limits: { memoryMb: 1024 }
+	});
+	const buildRun = await runUtil.runScripted(page.request, build.id, [
+		finish('Built the project'),
+		reflection('Needs more memory', [
+			{
+				op: 'suggest',
+				kind: 'limits',
+				text: 'The build ran out of memory at 1024 MB.',
+				content: '{"memoryMb":2048}'
+			}
+		])
+	]);
+	expect((await runUtil.waitForReflection(page.request, buildRun.runId)).reflection).toBe('done');
+	const digest = await runUtil.createJob(page.request, 'News digest', {
+		instruction: 'Send the news digest.',
+		selfImprove: true
+	});
+
+	// A reflection that finishes while the dashboard is open adds its suggestion without a reload
+	await gotoListening(page, '/');
+	const box = page.getByTestId('suggestions');
+	await expect(box).toContainText('1 open');
+	const digestRun = await runUtil.runScripted(page.request, digest.id, [
+		finish('Sent the digest'),
+		reflection('Needs a decision', [
+			{
+				op: 'suggest',
+				kind: 'instruction',
+				name: 'email_on_weekends',
+				text: 'Should the digest go out on weekends?'
+			}
+		])
+	]);
+	expect((await runUtil.waitForReflection(page.request, digestRun.runId)).reflection).toBe('done');
+	await expect(box).toContainText('2 open');
+	await expect(page.getByLabel('2 open suggestions')).toBeVisible();
+
+	// Each row names its job, links the run it came from and leads to the job's settings
+	const digestRow = box.getByRole('article', { name: 'News digest · Instruction' });
+	await expect(digestRow).toContainText('Should the digest go out on weekends?');
+	await expect(digestRow.getByRole('link', { name: 'run #1' })).toHaveAttribute(
+		'href',
+		`/runs/${digestRun.runId}`
+	);
+	await expect(digestRow.getByRole('link', { name: 'Edit instruction' })).toHaveAttribute(
+		'href',
+		`/jobs/${digest.id}/settings#job-instruction`
+	);
+
+	// Applying the limits changes the job the row belongs to
+	const buildRow = box.getByRole('article', { name: 'Nightly build · New limits' });
+	await expect(buildRow).toContainText('1024 MB → 2048 MB');
+	await buildRow.getByRole('button', { name: 'Apply' }).click();
+	await expect(toast(page, 'Applied the new limits')).toBeVisible();
+	await expect(buildRow).toHaveCount(0);
+	expect((await runUtil.getJob(page.request, build.id)).limits.memoryMb).toBe(2048);
+	await expect(page.getByLabel('1 open suggestion')).toBeVisible();
+
+	// Resolving the last one removes the box and the sidebar's count
+	await digestRow.getByRole('button', { name: 'Mark as done' }).click();
+	await expect(toast(page, 'Marked the suggestion as done')).toBeVisible();
+	await expect(box).toHaveCount(0);
+	await expect(page.getByLabel(/open suggestion/)).toHaveCount(0);
 });
