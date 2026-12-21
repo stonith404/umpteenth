@@ -131,9 +131,10 @@ func (p *Provider) streamChat(ctx context.Context, req llm.Request, onDelta func
 
 // toolCallState collects one streamed tool call, whose arguments arrive in fragments
 type toolCallState struct {
-	id   string
-	name string
-	args strings.Builder
+	id           string
+	name         string
+	args         strings.Builder
+	extraContent json.RawMessage
 }
 
 // accumulator rebuilds the complete answer from chunks
@@ -230,6 +231,10 @@ func (a *accumulator) addToolCall(tc openai.ChatCompletionChunkChoiceDeltaToolCa
 	}
 	state.args.WriteString(tc.Function.Arguments)
 	a.size += len(tc.Function.Arguments)
+	if raw := tc.JSON.ExtraFields["extra_content"].Raw(); raw != "" && raw != respjson.Null {
+		state.extraContent = json.RawMessage(raw)
+		a.size += len(raw)
+	}
 }
 
 func (a *accumulator) response() *llm.Response {
@@ -243,7 +248,7 @@ func (a *accumulator) response() *llm.Response {
 		msg.Parts = append(msg.Parts, llm.TextPart(a.refusal.String()))
 	}
 	for _, call := range a.calls {
-		msg.Parts = append(msg.Parts, llm.Part{Type: llm.PartToolCall, ToolCall: &llm.ToolCall{ID: callID(call.id), Name: call.name, Args: toolArgs(call.args.String())}})
+		msg.Parts = append(msg.Parts, llm.Part{Type: llm.PartToolCall, ToolCall: &llm.ToolCall{ID: callID(call.id), Name: call.name, Args: toolArgs(call.args.String()), Opaque: call.extraContent}})
 	}
 
 	// Some servers finish with stop even when the message calls tools, and the tool calls are what the caller acts on

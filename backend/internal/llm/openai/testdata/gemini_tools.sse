@@ -1,0 +1,4 @@
+data: {"choices":[{"delta":{"role":"assistant","tool_calls":[{"extra_content":{"google":{"thought_signature":"CsUCAdHtim9sig=="}},"function":{"arguments":"{\"city\":\"Paris\"}","name":"get_weather"},"id":"function-call-11429286593941462381","index":0,"type":"function"},{"function":{"arguments":"{\"city\":\"Berlin\"}","name":"get_weather"},"id":"function-call-11429286593941462382","index":1,"type":"function"}]},"finish_reason":"tool_calls","index":0}],"created":1790363300,"id":"Wk1HaeLlBq2rkdUPxPqQwQk","model":"gemini-3-pro-preview","object":"chat.completion.chunk","usage":{"completion_tokens":40,"prompt_tokens":120,"total_tokens":290,"completion_tokens_details":{"reasoning_tokens":130}}}
+
+data: [DONE]
+

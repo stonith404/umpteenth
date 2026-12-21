@@ -178,6 +178,31 @@ func TestStreamParallelToolCallsAcrossChunks(t *testing.T) {
 	assert.JSONEq(t, `{"role":"tool","tool_call_id":"call_Kq8vN2wX5mT1rY7cB4zL9pHs","content":"Error: service unavailable"}`, messages[3].Raw)
 }
 
+func TestGeminiThoughtSignatureIsSentBack(t *testing.T) {
+	api, p := newFakeAPI(t, "gemini-key", reply{fixture: "gemini_tools.sse"}, reply{fixture: "openai_text.sse"})
+	req := llm.Request{
+		Model:    "gemini-3-pro-preview",
+		Messages: []llm.Message{userText("Weather in Paris and Berlin?")},
+		Tools:    []llm.ToolDef{weatherTool},
+	}
+	resp, err := p.Stream(context.Background(), req, nil)
+	require.NoError(t, err)
+	calls := resp.Message.ToolCalls()
+	require.Len(t, calls, 2)
+
+	// Gemini rejects the next turn unless the thought signature on the first call comes back unchanged
+	req.Messages = append(req.Messages, resp.Message, llm.Message{Role: llm.RoleUser, Parts: []llm.Part{
+		{Type: llm.PartToolResult, ToolResult: &llm.ToolResult{CallID: calls[0].ID, Content: "18°C"}},
+		{Type: llm.PartToolResult, ToolResult: &llm.ToolResult{CallID: calls[1].ID, Content: "15°C"}},
+	}})
+	_, err = p.Stream(context.Background(), req, nil)
+	require.NoError(t, err)
+	assert.JSONEq(t, `[
+		{"id":"function-call-11429286593941462381","type":"function","function":{"name":"get_weather","arguments":"{\"city\":\"Paris\"}"},"extra_content":{"google":{"thought_signature":"CsUCAdHtim9sig=="}}},
+		{"id":"function-call-11429286593941462382","type":"function","function":{"name":"get_weather","arguments":"{\"city\":\"Berlin\"}"}}
+	]`, gjson.GetBytes(api.body(1), "messages.1.tool_calls").Raw)
+}
+
 func TestOllamaReasoningAndWholeToolCalls(t *testing.T) {
 	api, p := newFakeAPI(t, "", reply{fixture: "ollama_tools.sse"})
 

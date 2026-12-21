@@ -99,10 +99,14 @@ func convertMessages(msgs []llm.Message) ([]openai.ChatCompletionMessageParamUni
 				if args == "" {
 					args = "{}"
 				}
-				calls = append(calls, openai.ChatCompletionMessageToolCallUnionParam{OfFunction: &openai.ChatCompletionMessageFunctionToolCallParam{
+				call := openai.ChatCompletionMessageFunctionToolCallParam{
 					ID:       p.ToolCall.ID,
 					Function: openai.ChatCompletionMessageFunctionToolCallFunctionParam{Name: p.ToolCall.Name, Arguments: args},
-				}})
+				}
+				if len(p.ToolCall.Opaque) > 0 {
+					call.SetExtraFields(map[string]any{"extra_content": p.ToolCall.Opaque})
+				}
+				calls = append(calls, openai.ChatCompletionMessageToolCallUnionParam{OfFunction: &call})
 			case llm.PartToolResult:
 				if p.ToolResult == nil {
 					return nil, fmt.Errorf("message %d: tool result part without tool result", i)

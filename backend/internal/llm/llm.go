@@ -34,9 +34,10 @@ const (
 
 // ToolCall is a model's request to run a tool
 type ToolCall struct {
-	ID   string          `json:"id"`
-	Name string          `json:"name"`
-	Args json.RawMessage `json:"args"`
+	ID     string          `json:"id"`
+	Name   string          `json:"name"`
+	Args   json.RawMessage `json:"args"`
+	Opaque json.RawMessage `json:"opaque,omitempty"`
 }
 
 // ToolResult answers one tool call
