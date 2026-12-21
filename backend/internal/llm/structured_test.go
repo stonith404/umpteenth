@@ -190,6 +190,7 @@ func TestIsTransientCoversNetworkFailures(t *testing.T) {
 	assert.True(t, llm.IsTransient(fmt.Errorf("read: %w", syscall.ECONNRESET)))
 	assert.True(t, llm.IsTransient(&llm.APIError{StatusCode: 529}))
 	assert.True(t, llm.IsTransient(&llm.APIError{Type: "server_error"}), "an OpenAI error event has a type but no status")
+	assert.True(t, llm.IsTransient(&llm.APIError{Type: "service_unavailable_error", InStream: true}), "an overloaded server may end a stream that already started")
 	assert.False(t, llm.IsTransient(&llm.APIError{StatusCode: 400}))
 	assert.False(t, llm.IsTransient(errors.New("the answer is not valid JSON")))
 	assert.False(t, llm.IsTransient(fmt.Errorf("post: %w", &net.OpError{Op: "dial", Net: "tcp", Err: fmt.Errorf("egress to 10.0.0.1: %w", egress.ErrBlocked)})), "a refused egress fails the same way every time")

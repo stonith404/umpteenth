@@ -377,7 +377,7 @@ func (e *APIError) Retryable() bool {
 	case e.StatusCode == 408, e.StatusCode == 409, e.StatusCode == 429, e.StatusCode >= 500:
 		return true
 	// Errors sent inside an event stream carry no status, so Anthropic's and OpenAI's error types decide
-	case e.Type == "overloaded_error", e.Type == "rate_limit_error", e.Type == "api_error", e.Type == "server_error", e.Type == "rate_limit_exceeded":
+	case e.Type == "overloaded_error", e.Type == "rate_limit_error", e.Type == "api_error", e.Type == "server_error", e.Type == "service_unavailable_error", e.Type == "rate_limit_exceeded":
 		return true
 	}
 	return false
