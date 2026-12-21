@@ -3,12 +3,15 @@
 package jobs
 
 import (
+	"context"
 	"testing"
 
 	"github.com/stretchr/testify/require"
 
 	"github.com/stonith404/umpteenth/backend/internal/jobs/jobsdb"
 	"github.com/stonith404/umpteenth/backend/internal/playbook"
+	"github.com/stonith404/umpteenth/backend/internal/sandbox"
+	"github.com/stonith404/umpteenth/backend/internal/testutil"
 )
 
 func TestPatchKeepsOmittedFieldsAndClearsEmptyOnes(t *testing.T) {
@@ -148,4 +151,34 @@ func TestAChangedInstructionIsStamped(t *testing.T) {
 	require.NoError(t, err)
 	require.True(t, applied)
 	require.NotNil(t, stamp())
+}
+
+func TestCPULimitStaysWithinTheSandboxHost(t *testing.T) {
+	m, _, db := newTestModule(t)
+	wid := testutil.SeedWorkspace(t, db)
+	hostCPUs := 4
+	m.deps.SandboxInfo = func(context.Context) (sandbox.Info, error) {
+		return sandbox.Info{Caps: sandbox.Capabilities{Networks: []sandbox.NetworkPolicy{sandbox.NetworkInternet}, MaxCPUs: hostCPUs}}, nil
+	}
+
+	// A new job can't ask for more CPUs than the host has
+	_, err := m.createJob(t.Context(), wid, nil, jobFields{Name: "n", Instruction: "i", Limits: LimitOverrides{CPUs: new(4.5)}})
+	require.ErrorContains(t, err, "at most 4")
+	job, err := m.createJob(t.Context(), wid, nil, jobFields{Name: "n", Instruction: "i", Limits: LimitOverrides{CPUs: new(4.0)}})
+	require.NoError(t, err)
+
+	// A job whose host shrank can still be edited, as long as the edit doesn't set another limit that is too high
+	hostCPUs = 2
+	require.NoError(t, m.patchJob(t.Context(), wid, job.ID, jobPatch{Name: new("renamed")}.apply))
+	require.ErrorContains(t, m.patchJob(t.Context(), wid, job.ID, jobPatch{Limits: &LimitOverrides{CPUs: new(3.0)}}.apply), "at most 2")
+
+	// Clearing the job's own limit falls back to a workspace default that is too high as well, and so does a new job without one
+	testutil.Exec(t, db, "INSERT INTO settings (workspace_id, key, value) VALUES ($1, 'defaultLimits', '{\"cpus\":6}')", wid)
+	require.ErrorContains(t, m.patchJob(t.Context(), wid, job.ID, jobPatch{Limits: &LimitOverrides{}}.apply), "at most 2")
+	_, err = m.createJob(t.Context(), wid, nil, jobFields{Name: "n", Instruction: "i"})
+	require.ErrorContains(t, err, "is 6")
+
+	// A backend without a bound accepts any limit
+	hostCPUs = 0
+	require.NoError(t, m.patchJob(t.Context(), wid, job.ID, jobPatch{Limits: &LimitOverrides{CPUs: new(8.0)}}.apply))
 }

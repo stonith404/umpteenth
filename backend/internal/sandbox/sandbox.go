@@ -177,6 +177,8 @@ type LimitSet struct {
 type Capabilities struct {
 	Networks []NetworkPolicy `json:"networks"`
 	Limits   LimitSet        `json:"limits"`
+	// MaxCPUs is the highest CPU limit the backend starts a sandbox with, and zero when it sets no such bound
+	MaxCPUs int `json:"-"`
 }
 
 // Info describes the active adapter and its backend

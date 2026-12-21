@@ -250,7 +250,7 @@ func (m *Module) applyPatch(ctx context.Context, wid, jobID string, edit func(*j
 	if err != nil {
 		return false, err
 	}
-	mountsBefore, modelsBefore := slices.Clone(f.Mounts), f.models()
+	mountsBefore, modelsBefore, cpusBefore := slices.Clone(f.Mounts), f.models(), f.Limits.CPUs
 	edit(&f)
 	err = f.normalize()
 	if err != nil {
@@ -289,6 +289,13 @@ func (m *Module) applyPatch(ctx context.Context, wid, jobID string, edit func(*j
 	// Only changed mounts are checked, so a job whose folder the operator removed can still be edited
 	if !slices.Equal(mountsBefore, f.Mounts) {
 		err = m.checkMounts(ctx, f.Mounts)
+		if err != nil {
+			return false, err
+		}
+	}
+	// Only a changed CPU limit is checked, so a job from before its host lost CPUs can still be edited
+	if deref(f.Limits.CPUs) != deref(cpusBefore) {
+		err = m.checkCPUs(ctx, wid, f.Limits)
 		if err != nil {
 			return false, err
 		}

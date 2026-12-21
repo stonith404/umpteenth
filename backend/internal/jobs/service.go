@@ -664,6 +664,29 @@ func (m *Module) checkMounts(ctx context.Context, mounts []sandbox.Mount) error 
 	return nil
 }
 
+// checkCPUs refuses limits whose CPUs, the job's own or the workspace default, exceed what the sandbox backend can give, which would fail every run before it starts
+// An unreachable adapter doesn't block saving, like in checkNetwork
+func (m *Module) checkCPUs(ctx context.Context, workspaceID string, limits LimitOverrides) error {
+	if m.deps.SandboxInfo == nil {
+		return nil
+	}
+	ws, err := m.deps.Settings.Get(ctx, workspaceID)
+	if err != nil {
+		return err
+	}
+	cpus := effectiveLimits(ws.DefaultLimits, limits).CPUs
+	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	info, err := m.deps.SandboxInfo(ctx)
+	if err != nil {
+		return nil //nolint:nilerr // an unreachable adapter doesn't block saving
+	}
+	if info.Caps.MaxCPUs > 0 && cpus > float64(info.Caps.MaxCPUs) {
+		return apperror.InvalidField("limits.cpus", "too_high", fmt.Sprintf("must be at most %d, the number of CPUs the sandbox host has, and is %g", info.Caps.MaxCPUs, cpus))
+	}
+	return nil
+}
+
 // createJob stores a new job and its first playbook version when the spec proposes a Dockerfile
 func (m *Module) createJob(ctx context.Context, workspaceID string, userID *string, f jobFields) (jobsdb.Job, error) {
 	err := f.normalize()
@@ -685,6 +708,10 @@ func (m *Module) createJob(ctx context.Context, workspaceID string, userID *stri
 		return jobsdb.Job{}, err
 	}
 	err = m.checkMounts(ctx, f.Mounts)
+	if err != nil {
+		return jobsdb.Job{}, err
+	}
+	err = m.checkCPUs(ctx, workspaceID, f.Limits)
 	if err != nil {
 		return jobsdb.Job{}, err
 	}

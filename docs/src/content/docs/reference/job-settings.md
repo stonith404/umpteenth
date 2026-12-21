@@ -65,7 +65,7 @@ An empty limit field uses the workspace's value under **Settings → General →
 | **Timeout** | 900 seconds | 30 to 86,400 seconds for the whole run, including a wait for the job's image |
 | **Max turns** | 60 | 1 to 1,000 model calls of the agent |
 | **Max cost per run** | 2 USD | `0` turns the limit off |
-| **CPUs** | 1 | 0.1 to 64 |
+| **CPUs** | 1 | 0.1 to 64, and with Docker at most the number of CPUs the host has |
 | **Memory** | 1024 MB | 64 to 262,144 MB, without swap |
 
 ## Learning

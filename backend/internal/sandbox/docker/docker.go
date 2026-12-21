@@ -249,6 +249,8 @@ func (a *Adapter) Check(ctx context.Context) (sandbox.Info, error) {
 			Networks: a.networks(),
 			// Disk quotas need overlay2 on xfs with pquota, which cannot be assumed
 			Limits: sandbox.LimitSet{CPU: info.CPUCfsQuota, Memory: info.MemoryLimit, Pids: info.PidsLimit},
+			// The engine refuses to create a container with more CPUs than its host has
+			MaxCPUs: info.NCPU,
 		},
 		ImageBuilds:  true,
 		RuntimeError: errorText(a.runtimeProblem()),
