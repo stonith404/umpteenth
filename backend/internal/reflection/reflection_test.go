@@ -282,6 +282,35 @@ func TestReflectAppliesOperationsAsANewVersion(t *testing.T) {
 	assert.Equal(t, 1, content.Learnings[0].Hits)
 }
 
+func TestReflectAsksAgainWhenChangesAreMissing(t *testing.T) {
+	fix := submit(t, map[string]any{"summary": "Recorded the fork's branch", "changed": true, "usedLearnings": []string{}, "ops": []any{
+		op(playbook.OpAddLearning, map[string]any{"text": "The fork's default branch is main"}),
+	}})
+
+	for name, first := range map[string]map[string]any{
+		"empty":   {"summary": "Recorded the fork's branch", "changed": true, "usedLearnings": []string{}, "ops": []any{}},
+		"missing": {"summary": "Recorded the fork's branch", "usedLearnings": []string{}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			db := testutil.NewDatabaseForTest(t)
+			wid := testutil.SeedWorkspace(t, db)
+			jobID := testutil.SeedJob(t, db, wid, "skip")
+			provider := fake.New()
+			provider.Enqueue(submit(t, first), fix)
+
+			m := newModule(db, playbook.New(playbook.Dependencies{DB: db}), provider, runner.JobConfig{Instruction: "Sync the fork", ModelID: "m1", ReflectionModelID: "m1"})
+			res := reflectOn(t, m, wid, seedRun(t, db, wid, jobID, 1, runner.ModeAssisted, 0))
+			require.Len(t, provider.Requests(), 2)
+			assert.NotNil(t, res.Version)
+		})
+	}
+
+	// A second answer without operations doesn't pass on the empty list of the first
+	var ans answer
+	require.ErrorContains(t, json.Unmarshal([]byte(`{"summary":"Fixed it","changed":true,"ops":[]}`), &ans), "ops is empty")
+	require.ErrorContains(t, json.Unmarshal([]byte(`{"summary":"Fixed it","changed":false}`), &ans), "ops is missing")
+}
+
 // fakeImages fails builds of Dockerfiles that use pip, which the default sandbox image doesn't have
 type fakeImages struct{ built []string }
 

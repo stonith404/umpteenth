@@ -2,6 +2,7 @@ package reflection
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"maps"
 	"slices"
@@ -81,9 +82,10 @@ const nullableString = `{"anyOf":[{"type":"string"},{"type":"null"}]}`
 var outputSchema = json.RawMessage(`{
   "type": "object",
   "additionalProperties": false,
-  "required": ["summary", "usedLearnings", "ops"],
+  "required": ["summary", "changed", "usedLearnings", "ops"],
   "properties": {
     "summary": {"type": "string", "description": "One sentence on what this run taught the job, or why nothing changed; when the input says the job qualifies for graduation and you leave out propose_main, start with Not graduating: and the step main can't do"},
+    "changed": {"type": "boolean", "description": "Whether this run calls for a change or a suggestion, which ops must then contain"},
     "usedLearnings": {"type": "array", "items": {"type": "string"}, "description": "IDs of existing learnings the run relied on"},
     "ops": {"type": "array", "items": {
       "type": "object",
@@ -105,9 +107,30 @@ var outputSchema = json.RawMessage(`{
 
 // answer is what the reflection model returns
 type answer struct {
-	Summary       string        `json:"summary"`
+	Summary string `json:"summary"`
+	// Changed is asked for separately, since only an operation takes effect and a summary may describe a fix the model forgot to include
+	Changed       bool          `json:"changed"`
 	UsedLearnings []string      `json:"usedLearnings"`
 	Ops           []playbook.Op `json:"ops"`
+}
+
+// UnmarshalJSON refuses an answer whose changes are missing, so the model is asked again instead of the changes getting lost
+func (a *answer) UnmarshalJSON(raw []byte) error {
+	// The retry decodes into the same answer, so a field it leaves out must not keep the refused answer's value
+	type plain answer
+	var ans plain
+	err := json.Unmarshal(raw, &ans)
+	if err != nil {
+		return err
+	}
+	if ans.Ops == nil {
+		return errors.New("ops is missing, list the operations or return an empty list when nothing changes")
+	}
+	if ans.Changed && len(ans.Ops) == 0 {
+		return errors.New("changed is true but ops is empty, list every change as an operation or set changed to false and say in the summary why nothing changes")
+	}
+	*a = answer(ans)
+	return nil
 }
 
 // input is everything reflection looks at for one run
