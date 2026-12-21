@@ -122,7 +122,7 @@ type Request struct {
 	System   []Block
 	Messages []Message
 	Tools    []ToolDef
-	// MaxTokens caps the output; zero means the adapter default
+	// MaxTokens caps the output, which includes the thinking of reasoning models, so it only suits answers that must stay short; zero means the adapter default
 	MaxTokens int
 	Effort    Effort
 	// OutputSchema requests structured JSON output matching the schema, used by Structured

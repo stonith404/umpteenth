@@ -239,7 +239,6 @@ func judge(ctx context.Context, live *LiveRun, outputs map[string]json.RawMessag
 		Model:        live.UtilModel.Name,
 		System:       []llm.Block{{Text: "You verify the result of an automated job run. Be strict: a run passes only when it did what the job asks."}},
 		Messages:     []llm.Message{{Role: llm.RoleUser, Parts: []llm.Part{llm.TextPart(b.String())}}},
-		MaxTokens:    2000,
 		Effort:       llm.EffortLow,
 		OutputSchema: verdictSchema,
 		OutputName:   "verdict",

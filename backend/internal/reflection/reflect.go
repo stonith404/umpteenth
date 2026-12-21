@@ -27,7 +27,6 @@ const (
 	maxCandidateChars = 16_000
 	// callTimeout bounds one model call, which can take minutes for a long structured answer on a local model
 	callTimeout = 5 * time.Minute
-	maxTokens   = 16_000
 	// verifyTimeout bounds waiting for a proposed Dockerfile to build
 	verifyTimeout = 20 * time.Minute
 )
@@ -218,7 +217,6 @@ func (m *Module) askOnce(ctx context.Context, provider llm.Provider, model runne
 		Model:        model.Name,
 		System:       []llm.Block{{Text: systemPrompt, CacheBreakpoint: true}},
 		Messages:     messages,
-		MaxTokens:    maxTokens,
 		Effort:       llm.EffortMedium,
 		OutputSchema: outputSchema,
 		OutputName:   "reflection",

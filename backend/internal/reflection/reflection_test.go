@@ -256,6 +256,9 @@ func TestReflectAppliesOperationsAsANewVersion(t *testing.T) {
 	assert.NotContains(t, first, "topsecret-value")
 	assert.Contains(t, requests[1].Messages[len(requests[1].Messages)-1].Text(), "there is no learning L7")
 
+	// A reasoning model thinks within the output cap, so reflection leaves the cap to the provider rather than cut its answer off
+	assert.Zero(t, requests[0].MaxTokens)
+
 	// Applied operations became version 2, and the new base image was held back for review
 	require.NotNil(t, res.Version)
 	assert.EqualValues(t, 2, *res.Version)

@@ -247,7 +247,6 @@ func (m *Module) compileSpec(ctx context.Context, wid, instruction string, write
 		Model:        model,
 		System:       []llm.Block{{Text: fmt.Sprintf(compileSystem, ws.DefaultImage), CacheBreakpoint: true}},
 		Messages:     []llm.Message{{Role: llm.RoleUser, Parts: []llm.Part{llm.TextPart(user)}}},
-		MaxTokens:    4096,
 		Effort:       llm.EffortLow,
 		OutputSchema: specSchema,
 		OutputName:   "job_spec",
