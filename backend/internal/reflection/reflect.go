@@ -111,9 +111,10 @@ func (m *Module) reflect(ctx context.Context, run reflectiondb.GetRunRow) (resul
 	// Ask once, and once more with the problems when some operations didn't apply or the playbook grew over its budget
 	messages := []llm.Message{{Role: llm.RoleUser, Parts: []llm.Part{llm.TextPart(in.userMessage())}}}
 	var (
-		ans     answer
-		next    playbook.Content
-		results []playbook.AppliedOp
+		ans      answer
+		next     playbook.Content
+		results  []playbook.AppliedOp
+		rejected bool
 	)
 	for attempt := range 2 {
 		ans, err = m.ask(ctx, provider, model, messages, &res)
@@ -130,7 +131,8 @@ func (m *Module) reflect(ctx context.Context, run reflectiondb.GetRunRow) (resul
 			return res, err
 		}
 		over := next.OverBudget()
-		if over == 0 && !slices.ContainsFunc(results, func(r playbook.AppliedOp) bool { return r.Status == playbook.OpRejected }) {
+		rejected = slices.ContainsFunc(results, func(r playbook.AppliedOp) bool { return r.Status == playbook.OpRejected })
+		if over == 0 && !rejected {
 			break
 		}
 		if attempt == 1 && over > 0 {
@@ -143,6 +145,11 @@ func (m *Module) reflect(ctx context.Context, run reflectiondb.GetRunRow) (resul
 		)
 	}
 	res.Summary, res.Ops = strings.TrimSpace(ans.Summary), results
+
+	// A fix that stayed rejected may leave the playbook behind the changed instruction, so the next reflection checks it again
+	if rejected {
+		res.InstructionChangedAt = nil
+	}
 
 	// Suggestions wait for the owner, so subjects they dismissed lately are rejected here instead of reaching them again
 	res.Suggestions = screenSuggestions(results, in.Suggestions, actx.Limits)

@@ -439,3 +439,25 @@ func TestAChangedInstructionIsCheckedAgainstTheToolkit(t *testing.T) {
 	assert.Contains(t, msg, "## The instruction changed")
 	assert.Contains(t, msg, "Compare every toolkit script")
 }
+
+func TestARejectedFixKeepsTheChangedInstructionForTheNextReflection(t *testing.T) {
+	ctx := t.Context()
+	db := testutil.NewDatabaseForTest(t)
+	wid, jobID, runID, pb := graduatedJob(t, db)
+	testutil.Exec(t, db, `UPDATE jobs SET instruction_changed_at = 42 WHERE id = $1`, jobID)
+
+	// Both attempts propose an operation that can't apply, so nothing shows the playbook matches the new instruction yet
+	provider := fake.New()
+	missing := op(playbook.OpDeleteScript, map[string]any{"name": "missing"})
+	answerWith(t, provider, missing)
+	answerWith(t, provider, missing)
+	job := mp3Job
+	job.InstructionChangedAt = new(int64(42))
+	m := newModule(db, pb, provider, job)
+	res := reflectOn(t, m, wid, runID)
+	m.finish(ctx, wid, jobID, runID, nil, res)
+
+	var at sql.NullInt64
+	require.NoError(t, db.QueryRowContext(ctx, `SELECT instruction_changed_at FROM jobs WHERE id = $1`, jobID).Scan(&at))
+	assert.Equal(t, int64(42), at.Int64)
+}

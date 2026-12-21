@@ -147,7 +147,7 @@ func SystemBlocks(in PromptInput) []llm.Block {
 		learned := "## What earlier runs learned\n"
 		if in.InstructionChanged {
 			// Scripts written for the old instruction may leave out data or a rule it now needs, and their output looks complete either way
-			learned += "The instruction changed since this was learned. Before you rely on a toolkit script or learning, check that it covers everything the instruction now asks, and where it doesn't, do that part yourself with a candidate script.\n\n"
+			learned += "The instruction changed since this was learned. Before you rely on a toolkit script or learning, check that it covers everything the instruction now asks, reading a script's source in /ump/toolkit, and where it doesn't, do that part yourself with a candidate script.\n\n"
 		}
 		blocks = append(blocks, llm.Block{Text: learned + in.Playbook, CacheBreakpoint: true})
 	}
