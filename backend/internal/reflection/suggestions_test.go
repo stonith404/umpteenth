@@ -418,3 +418,24 @@ func TestAChangedInstructionIsReflectedOnOnce(t *testing.T) {
 	m.finish(ctx, wid, jobID, runID, nil, res)
 	assert.Equal(t, int64(43), stamp().Int64)
 }
+
+func TestAChangedInstructionIsCheckedAgainstTheToolkit(t *testing.T) {
+	ctx := t.Context()
+	db := testutil.NewDatabaseForTest(t)
+	wid := testutil.SeedWorkspace(t, db)
+	jobID := testutil.SeedJob(t, db, wid, "skip")
+	pb := playbook.New(playbook.Dependencies{DB: db})
+	script := playbook.Script{Name: "releases", Content: "#!/usr/bin/env python3\n# ump:name releases\n# ump:description Lists new releases\nprint('[]')\n"}
+	version, err := pb.Save(ctx, wid, jobID, playbook.Content{Toolkit: []playbook.Script{script}}, playbook.VersionMeta{Author: playbook.AuthorReflection})
+	require.NoError(t, err)
+
+	// An Assisted job has no main script, but its toolkit scripts were written for the old instruction too
+	provider := fake.New()
+	answerWith(t, provider)
+	job := suggestingJob
+	job.InstructionChangedAt = new(int64(42))
+	reflectOn(t, newModule(db, pb, provider, job), wid, seedRun(t, db, wid, jobID, 1, runner.ModeAssisted, version))
+	msg := provider.Requests()[0].Messages[0].Text()
+	assert.Contains(t, msg, "## The instruction changed")
+	assert.Contains(t, msg, "Compare every toolkit script")
+}

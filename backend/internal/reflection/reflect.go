@@ -332,8 +332,8 @@ func (m *Module) buildInput(ctx context.Context, run reflectiondb.GetRunRow, run
 		ImageBuilds:     m.deps.Images != nil,
 		Limits:          job.Limits,
 		SecretNames:     slices.Sorted(maps.Keys(job.Env)),
-		// Only a main script can lag behind the instruction, since every agent run reads the current one
-		InstructionChanged: job.InstructionChangedAt != nil && current.Main != nil,
+		// Learnings and scripts written for the old instruction lag behind it, since runs trust them instead of rereading what the instruction asks
+		InstructionChanged: job.InstructionChangedAt != nil && !current.IsEmpty(),
 		Skills:             skillNames(job.Skills),
 		Playbook:           current,
 		Transcript:         tr,

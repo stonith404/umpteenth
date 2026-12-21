@@ -128,7 +128,7 @@ type input struct {
 	SecretNames []string
 	// Suggestions are the ones waiting for the owner and the ones they dismissed lately
 	Suggestions []reflectiondb.SuggestionsForReflectionRow
-	// InstructionChanged is set when the owner changed the instruction since a reflection last saw it, and the playbook has a main script
+	// InstructionChanged is set when the owner changed the instruction since a reflection last saw it, and the playbook isn't empty
 	InstructionChanged bool
 	// Skills are the names of the job's agent skills, whose folders are in every sandbox
 	Skills []string
@@ -311,10 +311,14 @@ func (in input) userMessage() string {
 		fmt.Fprintf(&b, "The job was demoted to Assisted after %s. It graduates again once it qualifies; for now %s.\n", demotionCause(g.Demotion), g.Reason)
 	}
 
-	// A main script keeps doing what the instruction said when it was written, so a changed instruction is checked against it once
-	if in.InstructionChanged && !g.Off {
+	// The playbook keeps doing what the instruction said when it was written, so a changed instruction is checked against it once
+	if in.InstructionChanged {
 		section("The instruction changed")
-		b.WriteString("The owner changed the instruction after main was written. Compare main with the current instruction, success criteria and side effects, and fix every difference with update_main. Leave main as it is if it already matches.\n")
+		b.WriteString("The owner changed the instruction after the playbook was written, and runs trust its scripts' output, so a script that misses data or a rule the instruction now needs makes them ignore it. Compare every toolkit script and learning with the current instruction, success criteria, outputs and side effects: fix a script with upsert_script or delete it with delete_script, and update or retire a learning that contradicts it.")
+		if in.Playbook.Main != nil && !g.Off {
+			b.WriteString(" Fix main the same way with update_main.")
+		}
+		b.WriteString(" Leave what already matches as it is.\n")
 	}
 
 	if len(in.Candidates) > 0 {

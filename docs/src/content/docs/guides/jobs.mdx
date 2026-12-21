@@ -42,6 +42,9 @@ To keep a spec you edited by hand, turn off **Rebuild the spec**, which appears 
 In the **Spec** card you edit the goal, success criteria, inputs, outputs and side effects, and saving it costs no model call.
 You attach and detach MCP servers in the **MCP servers** card ([MCP servers](../mcp/#attach-servers-to-a-job)).
 
+Toolkit scripts and learnings date from the old instruction, so the agent checks them against the new one before relying on them.
+With **Self-improve** on, reflection on the next run fixes or deletes the ones that no longer match it.
+
 A graduated job runs its main script, which doesn't read the instruction, so the next run after an edit still follows the old one.
 With **Self-improve** on, reflection on that run updates main.
 To skip that run, update the main script yourself in the **Run scripts** card on the **Playbook** tab, or turn off **Graduate to a script** until you have.

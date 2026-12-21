@@ -46,6 +46,13 @@ func TestSystemBlocksListSkillsBeforeThePlaybook(t *testing.T) {
 	require.Equal(t, "## What earlier runs learned\nLearned", blocks[3].Text)
 }
 
+func TestSystemBlocksWarnThatThePlaybookPredatesAChangedInstruction(t *testing.T) {
+	// Toolkit scripts written for the old instruction can leave out what the new one asks, so the agent checks them until reflection did
+	blocks := SystemBlocks(PromptInput{Instruction: "Do it", Playbook: "Learned", InstructionChanged: true})
+	require.Contains(t, blocks[2].Text, "The instruction changed since this was learned")
+	require.True(t, strings.HasSuffix(blocks[2].Text, "\n\nLearned"))
+}
+
 func TestSystemBlocksStateHostFoldersInTheJobBlock(t *testing.T) {
 	blocks := SystemBlocks(PromptInput{Instruction: "Do it", Mounts: []sandbox.Mount{
 		{Name: "www", Path: "/var/www", Mode: sandbox.ModeReadWrite},
