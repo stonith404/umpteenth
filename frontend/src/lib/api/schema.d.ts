@@ -365,7 +365,7 @@ export interface paths {
 		delete: operations['delete-job'];
 		options?: never;
 		head?: never;
-		/** @description Changes a job's fields, keeping the ones left out. A changed instruction compiles the spec again unless rebuildSpec is false, and an empty string clears cron, timezone, modelId or image. */
+		/** @description Changes a job's fields, keeping the ones left out. A changed instruction compiles the spec again unless rebuildSpec is false, and an empty string clears cron, timezone, image, or a model or effort field. Changing a model clears its effort unless the same request sets one. */
 		patch: operations['update-job'];
 		trace?: never;
 	};
@@ -772,7 +772,7 @@ export interface paths {
 			path?: never;
 			cookie?: never;
 		};
-		/** @description Lists the models of the workspace's providers. A job's modelId must be an enabled one, and jobs without a model use the workspace's agent model. */
+		/** @description Lists the models of the workspace's providers. A job's modelId, utilityModelId and reflectionModelId must be enabled ones, and a role the job leaves out uses the workspace's model for it. */
 		get: operations['list-models'];
 		put?: never;
 		/** @description Requires the admin role or above. */
@@ -2043,6 +2043,8 @@ export interface components {
 			 * @enum {string}
 			 */
 			demotion?: 'fell_back' | 'handed_over';
+			/** @description Reasoning effort level of the job's agent model, null when unset, which leaves the workspace's agent effort on the agent model and the provider's default on a model of the job's own */
+			effort: string | null;
 			/** @description Whether the job may graduate to a main script that runs without the agent */
 			graduate: boolean;
 			/**
@@ -2070,12 +2072,20 @@ export interface components {
 			paused: boolean;
 			/** Format: int64 */
 			playbookVersion: number;
+			/** @description Reasoning effort level of the job's reflection model, null when unset */
+			reflectionEffort: string | null;
+			/** @description The job's reflection model, null for the workspace's */
+			reflectionModelId: string | null;
 			runAsRoot: boolean;
 			selfImprove: boolean;
 			spec: components['schemas']['Spec'];
 			timezone: string | null;
 			/** Format: int64 */
 			updatedAt: number;
+			/** @description Reasoning effort level of the job's utility model, null when unset */
+			utilityEffort: string | null;
+			/** @description The job's utility model, null for the workspace's */
+			utilityModelId: string | null;
 		};
 		JobFields: {
 			allowPrivateNetwork?: boolean;
@@ -2087,6 +2097,8 @@ export interface components {
 			concurrency?: 'skip' | 'queue' | 'parallel';
 			/** @description Five-field cron expression or a descriptor such as @daily, for a job that runs on a schedule */
 			cron?: string;
+			/** @description Reasoning effort level of the agent model, sent only when the model accepts it; when omitted, the workspace's agent effort if the job uses the agent model, otherwise the provider's default */
+			effort?: string;
 			/** @description Whether the job may graduate to a script that runs without the agent, true when omitted */
 			graduate?: boolean;
 			/** @description Base image of the sandbox, the workspace's default image when omitted */
@@ -2106,6 +2118,10 @@ export interface components {
 			network?: 'none' | 'internet' | 'allowlist' | 'unrestricted';
 			/** @description Whether the schedule and the webhook are paused, which leaves manual and API runs alone */
 			paused?: boolean;
+			/** @description Reasoning effort level of the reflection model */
+			reflectionEffort?: string;
+			/** @description Model that turns the job's runs into playbook updates, the workspace's reflection model when omitted */
+			reflectionModelId?: string;
 			runAsRoot?: boolean;
 			/** @description Whether reflection after runs improves the job's playbook, true when omitted */
 			selfImprove?: boolean;
@@ -2113,6 +2129,10 @@ export interface components {
 			spec?: components['schemas']['Spec'];
 			/** @description IANA time zone of the schedule, UTC when omitted */
 			timezone?: string;
+			/** @description Reasoning effort level of the utility model */
+			utilityEffort?: string;
+			/** @description Model that verifies the job's results and answers ump llm, the workspace's utility model when omitted */
+			utilityModelId?: string;
 		};
 		JobListDto: {
 			/** Format: int64 */
@@ -2150,6 +2170,7 @@ export interface components {
 			concurrency?: 'skip' | 'queue' | 'parallel';
 			/** @description Five-field cron expression or a descriptor such as @daily, where an empty string stops the schedule */
 			cron?: string;
+			effort?: string;
 			graduate?: boolean;
 			image?: string;
 			/** @description What the agent does, which it reads on every run */
@@ -2165,10 +2186,14 @@ export interface components {
 			paused?: boolean;
 			/** @description Whether a changed instruction compiles the goal, success criteria, inputs, outputs, services and side effects again, true when omitted */
 			rebuildSpec?: boolean;
+			reflectionEffort?: string;
+			reflectionModelId?: string;
 			runAsRoot?: boolean;
 			selfImprove?: boolean;
 			spec?: components['schemas']['Spec'];
 			timezone?: string;
+			utilityEffort?: string;
+			utilityModelId?: string;
 		};
 		JobRunPoint: {
 			/**
@@ -2353,6 +2378,8 @@ export interface components {
 			caps: components['schemas']['Caps'];
 			/** Format: int64 */
 			contextWindow: number;
+			/** @description Reasoning effort levels the model accepts, empty when it takes none */
+			efforts: string[] | null;
 			enabled: boolean;
 			followCatalog: boolean;
 			id: string;
@@ -3130,6 +3157,8 @@ export interface components {
 			status: string;
 		};
 		UpdateInputBody: {
+			/** @description Reasoning effort level of the agent model, where an empty value leaves the provider's default */
+			agentEffort?: string;
 			agentModelId?: string;
 			/** Format: double */
 			dailySpendLimitUsd?: number;
@@ -3141,11 +3170,15 @@ export interface components {
 			notifySecret?: string;
 			/** @description An empty value turns notifications off */
 			notifyWebhookUrl?: string;
+			/** @description Reasoning effort level of the reflection model, or of the agent model when the role has none of its own, where an empty value leaves the agent's level or the provider's default */
+			reflectionEffort?: string;
 			reflectionModelId?: string;
 			/** Format: int64 */
 			retentionDays?: number;
 			/** @enum {string} */
 			usageUnit?: 'price' | 'tokens';
+			/** @description Reasoning effort level of the utility model, or of the agent model when the role has none of its own, where an empty value leaves the agent's level or the provider's default */
+			utilityEffort?: string;
 			utilityModelId?: string;
 		};
 		UpdateInputBody1: {
@@ -3268,6 +3301,7 @@ export interface components {
 			status?: string;
 		};
 		WorkspaceSettings: {
+			agentEffort: string | null;
 			agentModelId: string | null;
 			/**
 			 * Format: double
@@ -3280,6 +3314,7 @@ export interface components {
 			/** @description Name of a workspace secret whose value signs every delivery */
 			notifySecret: string | null;
 			notifyWebhookUrl: string | null;
+			reflectionEffort: string | null;
 			reflectionModelId: string | null;
 			/** Format: int64 */
 			retentionDays: number;
@@ -3288,6 +3323,7 @@ export interface components {
 			 * @enum {string}
 			 */
 			usageUnit: 'price' | 'tokens';
+			utilityEffort: string | null;
 			utilityModelId: string | null;
 		};
 	};

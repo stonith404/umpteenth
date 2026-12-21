@@ -1292,6 +1292,10 @@
 						"enum": ["fell_back", "handed_over"],
 						"type": "string"
 					},
+					"effort": {
+						"description": "Reasoning effort level of the job's agent model, null when unset, which leaves the workspace's agent effort on the agent model and the provider's default on a model of the job's own",
+						"type": ["string", "null"]
+					},
 					"graduate": {
 						"description": "Whether the job may graduate to a main script that runs without the agent",
 						"type": "boolean"
@@ -1352,6 +1356,14 @@
 						"format": "int64",
 						"type": "integer"
 					},
+					"reflectionEffort": {
+						"description": "Reasoning effort level of the job's reflection model, null when unset",
+						"type": ["string", "null"]
+					},
+					"reflectionModelId": {
+						"description": "The job's reflection model, null for the workspace's",
+						"type": ["string", "null"]
+					},
 					"runAsRoot": {
 						"type": "boolean"
 					},
@@ -1367,6 +1379,14 @@
 					"updatedAt": {
 						"format": "int64",
 						"type": "integer"
+					},
+					"utilityEffort": {
+						"description": "Reasoning effort level of the job's utility model, null when unset",
+						"type": ["string", "null"]
+					},
+					"utilityModelId": {
+						"description": "The job's utility model, null for the workspace's",
+						"type": ["string", "null"]
 					}
 				},
 				"required": [
@@ -1375,6 +1395,11 @@
 					"instruction",
 					"spec",
 					"modelId",
+					"effort",
+					"utilityModelId",
+					"utilityEffort",
+					"reflectionModelId",
+					"reflectionEffort",
 					"image",
 					"network",
 					"allowedDomains",
@@ -1421,6 +1446,11 @@
 						"maxLength": 100,
 						"type": "string"
 					},
+					"effort": {
+						"description": "Reasoning effort level of the agent model, sent only when the model accepts it; when omitted, the workspace's agent effort if the job uses the agent model, otherwise the provider's default",
+						"maxLength": 32,
+						"type": "string"
+					},
 					"graduate": {
 						"description": "Whether the job may graduate to a script that runs without the agent, true when omitted",
 						"type": "boolean"
@@ -1465,6 +1495,15 @@
 						"description": "Whether the schedule and the webhook are paused, which leaves manual and API runs alone",
 						"type": "boolean"
 					},
+					"reflectionEffort": {
+						"description": "Reasoning effort level of the reflection model",
+						"maxLength": 32,
+						"type": "string"
+					},
+					"reflectionModelId": {
+						"description": "Model that turns the job's runs into playbook updates, the workspace's reflection model when omitted",
+						"type": "string"
+					},
 					"runAsRoot": {
 						"type": "boolean"
 					},
@@ -1479,6 +1518,15 @@
 					"timezone": {
 						"description": "IANA time zone of the schedule, UTC when omitted",
 						"maxLength": 100,
+						"type": "string"
+					},
+					"utilityEffort": {
+						"description": "Reasoning effort level of the utility model",
+						"maxLength": 32,
+						"type": "string"
+					},
+					"utilityModelId": {
+						"description": "Model that verifies the job's results and answers ump llm, the workspace's utility model when omitted",
 						"type": "string"
 					}
 				},
@@ -1592,6 +1640,10 @@
 						"maxLength": 100,
 						"type": "string"
 					},
+					"effort": {
+						"maxLength": 32,
+						"type": "string"
+					},
 					"graduate": {
 						"type": "boolean"
 					},
@@ -1636,6 +1688,13 @@
 						"description": "Whether a changed instruction compiles the goal, success criteria, inputs, outputs, services and side effects again, true when omitted",
 						"type": "boolean"
 					},
+					"reflectionEffort": {
+						"maxLength": 32,
+						"type": "string"
+					},
+					"reflectionModelId": {
+						"type": "string"
+					},
 					"runAsRoot": {
 						"type": "boolean"
 					},
@@ -1647,6 +1706,13 @@
 					},
 					"timezone": {
 						"maxLength": 100,
+						"type": "string"
+					},
+					"utilityEffort": {
+						"maxLength": 32,
+						"type": "string"
+					},
+					"utilityModelId": {
 						"type": "string"
 					}
 				},
@@ -2112,6 +2178,13 @@
 						"format": "int64",
 						"type": "integer"
 					},
+					"efforts": {
+						"description": "Reasoning effort levels the model accepts, empty when it takes none",
+						"items": {
+							"type": "string"
+						},
+						"type": ["array", "null"]
+					},
 					"enabled": {
 						"type": "boolean"
 					},
@@ -2158,6 +2231,7 @@
 					"price",
 					"contextWindow",
 					"caps",
+					"efforts",
 					"enabled",
 					"synced",
 					"followCatalog",
@@ -4190,6 +4264,11 @@
 			"UpdateInputBody": {
 				"additionalProperties": false,
 				"properties": {
+					"agentEffort": {
+						"description": "Reasoning effort level of the agent model, where an empty value leaves the provider's default",
+						"maxLength": 32,
+						"type": "string"
+					},
 					"agentModelId": {
 						"type": "string"
 					},
@@ -4224,6 +4303,11 @@
 						"maxLength": 2000,
 						"type": "string"
 					},
+					"reflectionEffort": {
+						"description": "Reasoning effort level of the reflection model, or of the agent model when the role has none of its own, where an empty value leaves the agent's level or the provider's default",
+						"maxLength": 32,
+						"type": "string"
+					},
 					"reflectionModelId": {
 						"type": "string"
 					},
@@ -4235,6 +4319,11 @@
 					},
 					"usageUnit": {
 						"enum": ["price", "tokens"],
+						"type": "string"
+					},
+					"utilityEffort": {
+						"description": "Reasoning effort level of the utility model, or of the agent model when the role has none of its own, where an empty value leaves the agent's level or the provider's default",
+						"maxLength": 32,
 						"type": "string"
 					},
 					"utilityModelId": {
@@ -4566,6 +4655,9 @@
 			"WorkspaceSettings": {
 				"additionalProperties": false,
 				"properties": {
+					"agentEffort": {
+						"type": ["string", "null"]
+					},
 					"agentModelId": {
 						"type": ["string", "null"]
 					},
@@ -4594,6 +4686,9 @@
 					"notifyWebhookUrl": {
 						"type": ["string", "null"]
 					},
+					"reflectionEffort": {
+						"type": ["string", "null"]
+					},
 					"reflectionModelId": {
 						"type": ["string", "null"]
 					},
@@ -4607,6 +4702,9 @@
 						"enum": ["price", "tokens"],
 						"type": "string"
 					},
+					"utilityEffort": {
+						"type": ["string", "null"]
+					},
 					"utilityModelId": {
 						"type": ["string", "null"]
 					}
@@ -4615,6 +4713,9 @@
 					"agentModelId",
 					"utilityModelId",
 					"reflectionModelId",
+					"agentEffort",
+					"utilityEffort",
+					"reflectionEffort",
 					"defaultImage",
 					"defaultLimits",
 					"dailySpendLimitUsd",
@@ -5847,7 +5948,7 @@
 				"tags": ["Jobs"]
 			},
 			"patch": {
-				"description": "Changes a job's fields, keeping the ones left out. A changed instruction compiles the spec again unless rebuildSpec is false, and an empty string clears cron, timezone, modelId or image.",
+				"description": "Changes a job's fields, keeping the ones left out. A changed instruction compiles the spec again unless rebuildSpec is false, and an empty string clears cron, timezone, image, or a model or effort field. Changing a model clears its effort unless the same request sets one.",
 				"operationId": "update-job",
 				"parameters": [
 					{
@@ -7531,7 +7632,7 @@
 		},
 		"/api/models": {
 			"get": {
-				"description": "Lists the models of the workspace's providers. A job's modelId must be an enabled one, and jobs without a model use the workspace's agent model.",
+				"description": "Lists the models of the workspace's providers. A job's modelId, utilityModelId and reflectionModelId must be enabled ones, and a role the job leaves out uses the workspace's model for it.",
 				"operationId": "list-models",
 				"parameters": [
 					{

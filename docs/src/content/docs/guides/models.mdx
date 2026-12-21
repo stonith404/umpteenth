@@ -133,15 +133,35 @@ Under **Settings → General → Default models**, you give each of three roles 
 | Role | Purpose | Left empty |
 |---|---|---|
 | **Agent** | Runs the agent in every job that doesn't pick a model of its own | **Not set**, and runs of jobs without a model fail |
-| **Utility** | Compiles new jobs, judges the results of scripted runs, and answers `ump llm` calls from scripts by default | **Same as the agent model**: compiling uses the Agent model, and runs use their own model |
-| **Reflection** | Turns finished runs into playbook updates | **Same as the agent model**, so reflection uses the model the job runs with |
+| **Utility** | Compiles jobs, judges the results of scripted runs, and answers `ump llm` calls from scripts by default | **Same as the agent model**: a new job compiles with the Agent model, and an existing job uses its own agent model |
+| **Reflection** | Turns finished runs into playbook updates | **Same as the agent model**, so reflection uses the job's agent model |
 
 <Screenshot
 	name="settings-general"
 	alt="The General settings page: the Default models, Spend and retention and Usage sections, each with its own Save button"
 />
 
-A job can override the Agent model in the **Model** field of its **Settings** tab, as [Managing jobs](../jobs/#the-model) explains.
+A job can override each of the three in the **Models** card of its **Settings** tab, as [Managing jobs](../jobs/#the-models) explains.
+
+## Reasoning effort
+
+A reasoning model thinks before it answers, and the reasoning effort sets how long.
+Each role's model picker has a level picker attached on its right, listing the levels the model accepts, such as **Low**, **High** and **Max** for GLM 5.3.
+Higher levels cost more tokens and take longer.
+
+Umpteenth takes the levels from [models.dev](https://models.dev).
+A provider whose **Base URL** matches a host listed there gets that host's levels, and any other server gets the levels most hosts of the model accept.
+The level picker shows up only for models with **Reasoning** ticked and a known list of levels.
+
+**Provider default**, the starting value, sends no level, so the provider's own default applies.
+That default is the top level on some hosts, such as `max` for GLM 5.3 on Hetzner, so pick a lower one for a model that thinks longer than you want to pay for.
+Picking another model resets the level, and Umpteenth never sends a level the model doesn't accept.
+A saved level the model stopped accepting shows a warning icon until you pick another.
+
+A role on **Same as the agent model** can still pick a level, which then applies to the agent model it runs on.
+Left on **Default**, it takes the agent's level, which the picker shows in grey.
+A job picks its own models and levels the same way ([Managing jobs](../jobs/#the-models)).
+Summaries of long runs and `ump llm` calls always ask for `low` from models that accept it.
 
 ## Model lists
 
@@ -154,7 +174,7 @@ You change the interval with `models.catalog_refresh_interval` in `config.yml` (
 To sync a provider now, for example after you pull a new model into Ollama, choose **Sync models** in its menu.
 
 A model its source stops listing stays in the list with a **Not listed** badge, so its settings survive if it comes back.
-Jobs that use it fall back to the workspace's Agent model.
+Jobs that use it fall back to the workspace's default for that role.
 
 :::caution[Ollama's context window]
 Ollama runs a model with a smaller context window than the model supports, unless `OLLAMA_CONTEXT_LENGTH` or the model's `num_ctx` raises it.
@@ -164,7 +184,7 @@ The catalog lists the full window, so lower the model's **Context window** to wh
 ## Enabling and disabling models
 
 Every model has an **Enabled** switch, and the pickers for jobs and defaults offer only enabled models.
-Jobs that use a disabled model fall back to the Agent model.
+Jobs that use a disabled model fall back to the workspace's default for that role.
 On OpenRouter, which lists hundreds of models, choose **Disable all models** in the provider's menu and switch on the few you use.
 You can't switch off a model that fills a default role until you pick another one under **Settings → General**.
 
@@ -178,7 +198,7 @@ Turn the switch back on to return to the catalog's values.
 Two of the model's fields change how Umpteenth works with it:
 
 - **Context window** sets the point where Umpteenth compacts a long run (see [Long runs](#long-runs-and-the-context-window)).
-- **Reasoning** makes Umpteenth send a reasoning effort to OpenAI-compatible servers.
+- **Reasoning** offers the model's [reasoning effort](#reasoning-effort) levels in the pickers, and Umpteenth sends a level only to models with it ticked.
   Untick it if a server rejects the request.
 
 ## Run costs

@@ -516,11 +516,12 @@ test('A failed request only disables the card it feeds, and Try again recovers i
 	await expect(card(page, 'Secrets')).toHaveCount(0);
 	await expect(page.getByRole('button', { name: 'Add secret' })).toHaveCount(0);
 
-	// The model picker is read-only, while the rest of the General card still saves
-	const general = card(page, 'General');
-	const model = general.getByLabel('Model', { exact: true });
-	await expect(general.getByText("Couldn't load the models")).toBeVisible();
+	// The model pickers are read-only, while the General card still saves
+	const models = card(page, 'Models');
+	const model = models.getByLabel('Agent', { exact: true });
+	await expect(models.getByText("Couldn't load the models")).toBeVisible();
 	await expect(model).toBeDisabled();
+	const general = card(page, 'General');
 	await general.getByLabel('Name', { exact: true }).fill('Steady job');
 	await saveForm(general);
 	await expect(page.getByRole('heading', { level: 1, name: 'Steady job' })).toBeVisible();

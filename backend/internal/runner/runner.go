@@ -54,8 +54,6 @@ type Deps struct {
 	HostID   string
 	// CACertificates are PEM certificates every sandbox trusts next to its image's own, empty for none
 	CACertificates []byte
-	// UtilityModel resolves the workspace utility model for ump llm, returning an empty ID when none is set
-	UtilityModel func(ctx context.Context, workspaceID string) (string, error)
 }
 
 // Runner executes runs delivered by the runs taskpool
@@ -396,7 +394,7 @@ func (r *Runner) runAgent(ctx context.Context, s *session, resume string) Final 
 			_, cost := s.live.Spend()
 			return cost
 		}},
-		Effort:        llm.EffortMedium,
+		Effort:        s.job.Effort,
 		Observer:      costObserver{Observer: s.obs, live: s.live},
 		ContextWindow: s.model.Caps.Context,
 	}, []llm.Message{agent.RunContext{
@@ -636,23 +634,20 @@ func (r *Runner) collectDir(ctx context.Context, sb sandbox.Sandbox, dir, prefix
 	}
 }
 
-// attachUtilityModel resolves the workspace utility model for ump llm, falling back to the run's model
+// attachUtilityModel resolves the job's utility model for ump llm and verification, falling back to the run's model
 func (r *Runner) attachUtilityModel(ctx context.Context, live *LiveRun) {
-	live.Utility, live.UtilModel = live.Provider, live.Model
-	id, err := r.d.UtilityModel(ctx, live.Run.WorkspaceID)
-	if err != nil {
-		slog.WarnContext(ctx, "Failed to load the workspace utility model", slog.String("run", live.Run.ID), slog.Any("error", err))
-		return
-	}
-	if id == "" {
+	live.Utility, live.UtilModel, live.UtilEffort = live.Provider, live.Model, live.Job.Effort
+	id := live.Job.UtilityModelID
+	if id == live.Job.ModelID {
+		live.UtilEffort = live.Job.UtilityEffort
 		return
 	}
 	p, m, err := r.d.Models.Resolve(ctx, live.Run.WorkspaceID, id)
 	if err != nil {
-		slog.WarnContext(ctx, "Failed to resolve the workspace utility model", slog.String("run", live.Run.ID), slog.String("model", id), slog.Any("error", err))
+		slog.WarnContext(ctx, "Failed to resolve the utility model", slog.String("run", live.Run.ID), slog.String("model", id), slog.Any("error", err))
 		return
 	}
-	live.Utility, live.UtilModel = p, m
+	live.Utility, live.UtilModel, live.UtilEffort = p, m, live.Job.UtilityEffort
 }
 
 func (r *Runner) heartbeat(ctx context.Context, runID string, cancel context.CancelCauseFunc) {

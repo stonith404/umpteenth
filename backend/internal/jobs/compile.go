@@ -155,7 +155,7 @@ func (m *Module) compile(ctx context.Context, in *compileInput) (*compileOutput,
 	}
 
 	ask := in.Body.AskQuestions == nil || *in.Body.AskQuestions
-	compiled, err := m.compileSpec(ctx, principal.WorkspaceID(ctx), in.Body.Instruction, writerZone, nil, ask)
+	compiled, err := m.compileSpec(ctx, principal.WorkspaceID(ctx), in.Body.Instruction, writerZone, jobFields{}, nil, ask)
 	if err != nil {
 		return nil, err
 	}
@@ -169,20 +169,18 @@ func (m *Module) compile(ctx context.Context, in *compileInput) (*compileOutput,
 
 // compileSpec turns an instruction into a spec, and lists what the user has to answer when ask is true
 // writerZone is the time zone of the person writing the instruction, which a schedule uses when the text names none, or nil when unknown
+// job holds the models of the job being compiled, empty for a new one, whose utility model compiles it
 // previous is the spec of a job whose instruction changed, so the parts that still hold, such as its output names, stay as they are
-func (m *Module) compileSpec(ctx context.Context, wid, instruction string, writerZone *time.Location, previous *Spec, ask bool) (compiledSpec, error) {
+func (m *Module) compileSpec(ctx context.Context, wid, instruction string, writerZone *time.Location, job jobFields, previous *Spec, ask bool) (compiledSpec, error) {
 	ws, err := m.deps.Settings.Get(ctx, wid)
 	if err != nil {
 		return compiledSpec{}, err
 	}
-	modelID := ws.UtilityModelID
-	if modelID == nil {
-		modelID = ws.AgentModelID
-	}
-	if modelID == nil {
+	_, utility, _ := m.roleModels(ctx, wid, ws, job)
+	if utility.ID == "" {
 		return compiledSpec{}, errNoCompileModel
 	}
-	provider, model, err := m.deps.Models.ResolveModel(ctx, wid, *modelID)
+	provider, model, err := m.deps.Models.ResolveModel(ctx, wid, utility.ID)
 	if err != nil {
 		return compiledSpec{}, err
 	}
@@ -247,7 +245,7 @@ func (m *Module) compileSpec(ctx context.Context, wid, instruction string, write
 		Model:        model,
 		System:       []llm.Block{{Text: fmt.Sprintf(compileSystem, ws.DefaultImage), CacheBreakpoint: true}},
 		Messages:     []llm.Message{{Role: llm.RoleUser, Parts: []llm.Part{llm.TextPart(user)}}},
-		Effort:       llm.EffortLow,
+		Effort:       utility.Effort,
 		OutputSchema: specSchema,
 		OutputName:   "job_spec",
 	}, &answer)
@@ -407,7 +405,10 @@ func (m *Module) withRebuiltSpec(ctx context.Context, wid, jobID string, patch j
 	}
 
 	// Only the description is taken from the compile step, since the name, schedule, network and Dockerfile are the settings' to change
-	compiled, err := m.compileSpec(ctx, wid, strings.TrimSpace(*patch.Instruction), nil, stored.Spec, false)
+	// The job's utility model compiles it, including one picked in the same change
+	models := stored
+	patch.apply(&models)
+	compiled, err := m.compileSpec(ctx, wid, strings.TrimSpace(*patch.Instruction), nil, models, stored.Spec, false)
 	if errors.Is(err, errNoCompileModel) {
 		return patch, nil
 	}

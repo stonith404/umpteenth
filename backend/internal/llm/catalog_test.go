@@ -29,9 +29,9 @@ func TestLookupModel(t *testing.T) {
 	require.True(t, ok)
 	assert.Equal(t, "claude-haiku-4-5", e.Model)
 	assert.Equal(t, 200_000, e.Caps.Context)
-	e, ok = LookupModel(KindOpenAI, "gpt-4.1-2025-04-14")
+	e, ok = LookupModel(KindOpenAI, "gpt-5.2-2025-12-11")
 	require.True(t, ok)
-	assert.Equal(t, "gpt-4.1", e.Model)
+	assert.Equal(t, "gpt-5.2", e.Model)
 
 	// claude-opus-5 must not swallow claude-opus-5-5 and vice versa
 	e, ok = LookupModel(KindAnthropic, "claude-opus-5")
@@ -119,6 +119,50 @@ func TestParseModelsDev(t *testing.T) {
 	assert.True(t, family.Tools, "two of three hosts call tools")
 	assert.True(t, family.Reasoning, "two of three hosts reason")
 	assert.Equal(t, 131_072, family.Context)
+}
+
+// effortsFixture has a family whose hosts disagree on its effort levels, and a host whose API matches a provider's base URL
+const effortsFixture = `{
+  "anthropic": {"models": {
+    "claude-x-1": {"id": "claude-x-1", "tool_call": true, "reasoning": true, "reasoning_options": [{"type": "toggle"}, {"type": "effort", "values": ["low", "medium", "high"]}],
+      "modalities": {"input": ["text"], "output": ["text"]}, "limit": {"context": 200000}, "cost": {"input": 3, "output": 15}}
+  }},
+  "openai": {"models": {
+    "glm-9": {"id": "glm-9", "tool_call": true, "reasoning": true, "reasoning_options": [{"type": "effort", "values": ["none", "low", "high", "max"]}],
+      "modalities": {"input": ["text"], "output": ["text"]}, "limit": {"context": 200000}, "cost": {"input": 1, "output": 4}}
+  }},
+  "host-a": {"api": "https://host-a.example/v1", "models": {
+    "org/GLM-9": {"id": "org/GLM-9", "reasoning": true, "reasoning_options": [{"type": "effort", "values": ["none", "low"]}], "modalities": {"input": ["text"], "output": ["text"]}}
+  }},
+  "host-b": {"models": {
+    "glm-9": {"id": "glm-9", "reasoning": true, "reasoning_options": [{"type": "effort", "values": ["low", "high", "max"]}], "modalities": {"input": ["text"], "output": ["text"]}}
+  }},
+  "host-c": {"api": "https://host-c.example/v1", "models": {
+    "glm-9": {"id": "glm-9", "reasoning": true, "reasoning_options": [{"type": "effort", "values": ["low", "high", "max"]}], "modalities": {"input": ["text"], "output": ["text"]}}
+  }}
+}`
+
+func TestParseModelsDevEffortLevels(t *testing.T) {
+	c, err := ParseModelsDev([]byte(effortsFixture), time.Now())
+	require.NoError(t, err)
+	t.Cleanup(SwapCatalog(c))
+
+	// First-party models carry their own levels
+	assert.Equal(t, []string{"low", "medium", "high"}, Efforts(KindAnthropic, "", "claude-x-1", true))
+
+	// Two of four hosts settle the family, and only the host with an API that disagrees keeps its own levels
+	assert.Equal(t, []string{"low", "high", "max"}, c.FamilyEfforts["glm9"])
+	assert.Equal(t, map[string]map[string][]string{"https://host-a.example/v1": {"org/GLM-9": {"none", "low"}}}, c.HostEfforts)
+
+	// A provider calling the host gets its levels, whatever slash ends its base URL, and every other one gets the family's
+	assert.Equal(t, []string{"none", "low"}, Efforts(KindOpenAI, "https://Host-A.example/v1/", "org/GLM-9", false))
+	assert.Equal(t, []string{"low", "high", "max"}, Efforts(KindOpenAI, "https://host-c.example/v1", "glm-9", false))
+	assert.Equal(t, []string{"low", "high", "max"}, Efforts(KindOpenAI, "http://localhost:8000/v1", "org/GLM-9", false))
+	assert.Empty(t, Efforts(KindOpenAI, "", "llama3.3:70b", true))
+
+	// The first party's own list goes to its API only, since other servers of the model accept what most of its hosts do
+	assert.Equal(t, []string{"none", "low", "high", "max"}, Efforts(KindOpenAI, "", "glm-9", true))
+	assert.Equal(t, []string{"low", "high", "max"}, Efforts(KindOpenAI, "http://localhost:8000/v1", "glm-9", false))
 }
 
 func TestParseModelsDevRejectsDocumentsWithoutTheProviders(t *testing.T) {

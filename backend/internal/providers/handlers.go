@@ -203,19 +203,37 @@ type idInput struct {
 }
 
 func (m *Module) deleteProvider(ctx context.Context, in *idInput) (*struct{}, error) {
-	n, err := m.service.queries.DeleteProvider(ctx, providersdb.DeleteProviderParams{WorkspaceID: principal.WorkspaceID(ctx), ID: in.ID})
-	if err != nil {
-		return nil, fmt.Errorf("failed to delete provider: %w", err)
-	}
-	if n == 0 {
-		return nil, apperror.NotFound("Provider")
-	}
+	wid := principal.WorkspaceID(ctx)
+	return nil, m.deleteModels(ctx, "Provider", providersdb.ClearJobEffortsOfModelsParams{WorkspaceID: wid, ProviderID: &in.ID}, func(q *providersdb.Queries) (int64, error) {
+		return q.DeleteProvider(ctx, providersdb.DeleteProviderParams{WorkspaceID: wid, ID: in.ID})
+	})
+}
 
-	// Default models pointing at a deleted model would make every run and reflection fail, so they fall back to unset
-	if err := m.service.queries.ClearMissingModelSettings(ctx, principal.WorkspaceID(ctx)); err != nil {
-		return nil, fmt.Errorf("failed to clear the default models: %w", err)
-	}
-	return nil, nil
+// deleteModels removes a model or a whole provider together with what was picked for its models, all or nothing
+func (m *Module) deleteModels(ctx context.Context, entity string, affected providersdb.ClearJobEffortsOfModelsParams, remove func(q *providersdb.Queries) (int64, error)) error {
+	return m.service.db.InTx(ctx, func(tx *database.Tx) error {
+		q := providersdb.New(tx)
+
+		// Deleting a model unsets it on its jobs, after which nothing tells which levels were picked for it
+		err := q.ClearJobEffortsOfModels(ctx, affected)
+		if err != nil {
+			return fmt.Errorf("failed to clear the jobs' effort levels: %w", err)
+		}
+		n, err := remove(q)
+		if err != nil {
+			return fmt.Errorf("failed to delete %s: %w", strings.ToLower(entity), err)
+		}
+		if n == 0 {
+			return apperror.NotFound(entity)
+		}
+
+		// Default models pointing at a deleted model would make every run and reflection fail, so they fall back to unset
+		err = q.ClearMissingModelSettings(ctx, affected.WorkspaceID)
+		if err != nil {
+			return fmt.Errorf("failed to clear the default models: %w", err)
+		}
+		return nil
+	})
 }
 
 type testProviderInput struct {
@@ -334,6 +352,7 @@ type modelDto struct {
 	Price         llm.Price `json:"price" doc:"Micro-USD per 1M tokens"`
 	ContextWindow int64     `json:"contextWindow"`
 	Caps          llm.Caps  `json:"caps"`
+	Efforts       []string  `json:"efforts" doc:"Reasoning effort levels the model accepts, empty when it takes none"`
 	// Enabled models can be picked for jobs and defaults; admins turn models off instead of deleting them
 	Enabled bool `json:"enabled"`
 	// Synced models are listed by their provider's source, which adds them back if they are deleted
@@ -352,7 +371,7 @@ type listModelsInput struct {
 
 var modelsSpec = &listquery.Spec{
 	Select: "SELECT m.id, m.provider_id, p.name, p.kind, m.model, m.label, m.price_in, m.price_out, m.price_cache_read, m.price_cache_write, m.context_window, m.caps, " +
-		"m.enabled, m.synced, m.follow_catalog, m.unlisted_at FROM models m JOIN providers p ON p.id = m.provider_id",
+		"m.enabled, m.synced, m.follow_catalog, m.unlisted_at, p.base_url FROM models m JOIN providers p ON p.id = m.provider_id",
 	From:        "FROM models m JOIN providers p ON p.id = m.provider_id",
 	Sorts:       map[string]string{"model": "m.model", "provider": "p.name", "priceIn": "m.price_in", "priceOut": "m.price_out", "contextWindow": "m.context_window", "enabled": "m.enabled"},
 	DefaultSort: "provider,model",
@@ -368,6 +387,9 @@ var modelStatuses = map[string]string{
 }
 
 func (m *Module) listModels(ctx context.Context, in *listModelsInput) (*httpserver.PaginatedOutput[modelDto], error) {
+	// The effort levels come from the catalog, which another replica may have refreshed
+	m.service.catalog.ensureFresh(ctx)
+
 	q := listquery.New(modelsSpec).WhereEq("m.workspace_id", principal.WorkspaceID(ctx))
 	q.WhereIn("m.provider_id", listquery.SplitCSV(in.Provider))
 	var conds []string
@@ -384,12 +406,17 @@ func (m *Module) listModels(ctx context.Context, in *listModelsInput) (*httpserv
 
 	items, total, err := listquery.Run(ctx, m.deps.DB, q, in.ToQuery(), func(rows *sql.Rows) (modelDto, error) {
 		var (
-			d    modelDto
-			caps string
+			d       modelDto
+			caps    string
+			baseURL *string
 		)
 		err := rows.Scan(&d.ID, &d.ProviderID, &d.ProviderName, &d.ProviderKind, &d.Model, &d.Label, &d.Price.In, &d.Price.Out, &d.Price.CacheRead, &d.Price.CacheWrite, &d.ContextWindow, &caps,
-			&d.Enabled, &d.Synced, &d.FollowCatalog, &d.UnlistedAt)
+			&d.Enabled, &d.Synced, &d.FollowCatalog, &d.UnlistedAt, &baseURL)
 		_ = json.Unmarshal([]byte(caps), &d.Caps)
+		d.Efforts = modelEfforts(d.ProviderKind, baseURL, d.Model, d.Caps)
+		if d.Efforts == nil {
+			d.Efforts = []string{}
+		}
 		return d, err
 	})
 	if err != nil {
@@ -521,19 +548,10 @@ func (m *Module) updateModel(ctx context.Context, in *updateModelInput) (*struct
 }
 
 func (m *Module) deleteModel(ctx context.Context, in *idInput) (*struct{}, error) {
-	n, err := m.service.queries.DeleteModel(ctx, providersdb.DeleteModelParams{WorkspaceID: principal.WorkspaceID(ctx), ID: in.ID})
-	if err != nil {
-		return nil, fmt.Errorf("failed to delete model: %w", err)
-	}
-	if n == 0 {
-		return nil, apperror.NotFound("Model")
-	}
-
-	// Default models pointing at a deleted model would make every run and reflection fail, so they fall back to unset
-	if err := m.service.queries.ClearMissingModelSettings(ctx, principal.WorkspaceID(ctx)); err != nil {
-		return nil, fmt.Errorf("failed to clear the default models: %w", err)
-	}
-	return nil, nil
+	wid := principal.WorkspaceID(ctx)
+	return nil, m.deleteModels(ctx, "Model", providersdb.ClearJobEffortsOfModelsParams{WorkspaceID: wid, ModelID: &in.ID}, func(q *providersdb.Queries) (int64, error) {
+		return q.DeleteModel(ctx, providersdb.DeleteModelParams{WorkspaceID: wid, ID: in.ID})
+	})
 }
 
 type catalogInput struct {

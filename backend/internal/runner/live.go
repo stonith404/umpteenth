@@ -24,6 +24,8 @@ type LiveRun struct {
 	Model     Model
 	Utility   llm.Provider
 	UtilModel Model
+	// UtilEffort is the reasoning effort level of the utility model, which is the run's own model when neither the job nor the workspace picks one
+	UtilEffort llm.Effort
 
 	// Shadow marks a trial of a proposed main script, where the broker refuses calls that may have side effects
 	Shadow bool

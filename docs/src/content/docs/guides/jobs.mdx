@@ -34,7 +34,7 @@ Click a bar to open that run.
 On the **Settings** tab, a card's **Save** button saves that card's fields and nothing else.
 Leaving the page drops the edits you haven't saved, and a saved change applies to runs that start afterwards.
 
-In the **General** card you edit the name, the instruction and the model.
+In the **General** card you edit the name and the instruction, and in the **Models** card the models the job runs on.
 Saving a changed instruction compiles the goal, success criteria, inputs, outputs, services and side effects again, so the save takes as long as a compile.
 The name, schedule, network and Dockerfile keep what you set.
 To keep a spec you edited by hand, turn off **Rebuild the spec**, which appears as soon as you change the instruction.
@@ -52,11 +52,16 @@ A new or renamed output makes Scripted runs [fall back](../self-improvement/#fal
 
 [Job settings](../../reference/job-settings/) lists every field with its default and allowed values.
 
-## The model
+## The models
 
-**Model** in the **General** card sets the model that drives the agent for this job, and its list holds only enabled models.
-**Workspace default** follows the **Agent** model under **Settings → General → Default models**, and a job whose own model you disable later falls back to it.
-Providers, prices and the other model roles have their own page, [Models and costs](../models/).
+The **Models** card picks this job's model for each of the three roles: **Agent** drives the agent, **Utility** checks results and answers `ump llm`, and **Reflection** updates the playbook.
+Each list holds only enabled models.
+**Workspace default** follows the role's model under **Settings → General → Default models**, and a job whose own model you disable later falls back to it.
+Utility and reflection show **Same as the agent model** when the workspace picks no model for them, and run on the job's agent model.
+
+For a reasoning model, the picker attached on the right of the model sets how long the model thinks before it answers.
+On the workspace's model, the default level follows the workspace's level for the role, while a model of the job's own starts on **Provider default** ([Reasoning effort](../models/#reasoning-effort)).
+Providers, prices and what each role does have their own page, [Models and costs](../models/).
 
 ## Limits per run
 

@@ -106,7 +106,6 @@ func newHarnessWith(t *testing.T, images runner.ImageResolver, skills *fakeSkill
 		DB: h.db, Runs: runsModule.Store(), Jobs: jobsModule, Models: models{h.provider}, State: states{jobsModule},
 		Adapter: h.adapter, Images: images, Live: h.live, Bus: bus, Storage: h.storage, HostID: "test",
 		Notifier: h, Cancel: runsModule,
-		UtilityModel: func(context.Context, string) (string, error) { return "", nil },
 	}
 	if skills != nil {
 		deps.Skills = skills

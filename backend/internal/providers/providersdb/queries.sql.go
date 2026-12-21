@@ -9,14 +9,38 @@ import (
 	"context"
 )
 
+const clearJobEffortsOfModels = `-- name: ClearJobEffortsOfModels :exec
+UPDATE jobs SET
+  effort = CASE WHEN model_id IN (SELECT m.id FROM models m WHERE m.id = $1 OR m.provider_id = $2) THEN NULL ELSE effort END,
+  utility_effort = CASE WHEN utility_model_id IN (SELECT m.id FROM models m WHERE m.id = $1 OR m.provider_id = $2) THEN NULL ELSE utility_effort END,
+  reflection_effort = CASE WHEN reflection_model_id IN (SELECT m.id FROM models m WHERE m.id = $1 OR m.provider_id = $2) THEN NULL ELSE reflection_effort END
+WHERE jobs.workspace_id = $3
+`
+
+type ClearJobEffortsOfModelsParams struct {
+	ModelID     *string
+	ProviderID  *string
+	WorkspaceID string
+}
+
+// A job's effort level was picked for its own model, so deleting that model, alone or with its provider, clears the level before the foreign key clears the model
+func (q *Queries) ClearJobEffortsOfModels(ctx context.Context, arg ClearJobEffortsOfModelsParams) error {
+	_, err := q.db.ExecContext(ctx, clearJobEffortsOfModels, arg.ModelID, arg.ProviderID, arg.WorkspaceID)
+	return err
+}
+
 const clearMissingModelSettings = `-- name: ClearMissingModelSettings :exec
 DELETE FROM settings
 WHERE settings.workspace_id = $1
-  AND settings.key IN ('agentModelId', 'utilityModelId', 'reflectionModelId')
-  AND settings.value NOT IN (SELECT '"' || m.id || '"' FROM models m WHERE m.workspace_id = $1)
+  AND ((settings.key IN ('agentModelId', 'utilityModelId', 'reflectionModelId')
+      AND settings.value NOT IN (SELECT '"' || m.id || '"' FROM models m WHERE m.workspace_id = $1))
+    OR (settings.key IN ('agentEffort', 'utilityEffort', 'reflectionEffort')
+      AND EXISTS (SELECT 1 FROM settings s WHERE s.workspace_id = $1 AND s.key = REPLACE(settings.key, 'Effort', 'ModelId') AND s.value <> 'null'
+        AND s.value NOT IN (SELECT '"' || m.id || '"' FROM models m WHERE m.workspace_id = $1))))
 `
 
 // Default models are stored as JSON strings in settings, which no foreign key covers, so a deleted model's ID is removed from them here
+// The effort level of a role goes too once the model picked for it is missing, while a level set for a role that inherits the agent model stays
 func (q *Queries) ClearMissingModelSettings(ctx context.Context, workspaceID string) error {
 	_, err := q.db.ExecContext(ctx, clearMissingModelSettings, workspaceID)
 	return err

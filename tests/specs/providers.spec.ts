@@ -169,7 +169,7 @@ test('Choosing another default agent model moves the next run and the jobs witho
 
 	// The job's model picker names the new default as the one it falls back to
 	await page.goto(`/jobs/${job.id}/settings`);
-	await expect(page.getByRole('form', { name: 'General' }).getByLabel('Model')).toHaveText(
+	await expect(page.getByRole('form', { name: 'Models' }).getByLabel('Agent')).toHaveText(
 		'Workspace default (Second fake)'
 	);
 });
@@ -270,7 +270,7 @@ test('Deleting the provider behind the default and a pinned model unsets both, a
 	const job = await runUtil.createJob(page.request, 'Pinned job', { modelId: spareModelId });
 
 	await page.goto(`/jobs/${job.id}/settings`);
-	const jobModel = page.getByRole('form', { name: 'General' }).getByLabel('Model');
+	const jobModel = page.getByRole('form', { name: 'Models' }).getByLabel('Agent');
 	await expect(jobModel).toHaveText('Spare model · Spare');
 
 	// Delete the provider, whose confirmation says what happens to its models

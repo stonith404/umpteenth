@@ -1,6 +1,8 @@
 <script lang="ts">
 	import type { Model } from '#lib/api/types.js';
 	import * as Select from '#lib/components/ui/select/index.js';
+	import { modelAvailable } from '#lib/utils/effort-util.js';
+	import { cn } from '#lib/utils/style.js';
 
 	let {
 		models,
@@ -9,7 +11,8 @@
 		noneLabel = 'Not set',
 		invalid = false,
 		disabled = false,
-		includeUnavailable = false
+		includeUnavailable = false,
+		class: className
 	}: {
 		models: Model[];
 		// The selected model's ID, or an empty string for none
@@ -21,12 +24,13 @@
 		disabled?: boolean;
 		// Also offers disabled and unlisted models, e.g. to test one before enabling it
 		includeUnavailable?: boolean;
+		class?: string;
 	} = $props();
 
 	// bits-ui treats an empty value as "nothing selected", so "none" gets a sentinel of its own
 	const NONE = '__none__';
 
-	const offered = $derived(includeUnavailable ? models : models.filter(isAvailable));
+	const offered = $derived(includeUnavailable ? models : models.filter(modelAvailable));
 
 	// Models grouped by provider, in the order the API sorted them
 	const groups = $derived([...Map.groupBy(offered, (model) => model.providerName)]);
@@ -35,10 +39,6 @@
 
 	// A model that was deleted since it was picked stays visible, so saving doesn't silently change it
 	const missing = $derived(value !== '' && !selected);
-
-	function isAvailable(model: Model) {
-		return model.enabled && model.unlistedAt === null;
-	}
 
 	function modelLabel(model: Model) {
 		return model.label || model.model;
@@ -58,7 +58,7 @@
 	onValueChange={(next) => (value = next === NONE ? '' : next)}
 	{disabled}
 >
-	<Select.Trigger {id} aria-invalid={invalid} class="w-full">
+	<Select.Trigger {id} aria-invalid={invalid} class={cn('w-full', className)}>
 		{#if selected}
 			<span class="truncate">
 				{modelLabel(selected)}

@@ -62,7 +62,7 @@ ump llm [--model utility|agent] [--schema <file>] [--system <text>] [--max-token
 
 | Flag | Effect |
 |---|---|
-| `--model utility` | The default. Uses the **Utility** model under **Settings → General → Default models**, or the run's own model if the workspace has none. |
+| `--model utility` | The default. Uses the job's **Utility** model, which follows the one under **Settings → General → Default models**, or the run's own model when neither sets one. |
 | `--model agent` | Uses the run's own model, the one the agent works with |
 | `--schema <file>` | A JSON Schema file with an object at the top. `ump` prints the answer as indented JSON that matches it. |
 | `--system <text>` | A system prompt |

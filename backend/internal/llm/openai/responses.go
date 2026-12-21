@@ -121,11 +121,11 @@ func responsesParams(req llm.Request, caps llm.Caps) (responses.ResponseNewParam
 		params.MaxOutputTokens = openai.Int(int64(req.MaxTokens))
 	}
 
-	// Only reasoning models accept reasoning settings, others reject the request
+	// Callers only set a level the model accepts, and only reasoning models can return their reasoning encrypted
+	if req.Effort != "" {
+		params.Reasoning = shared.ReasoningParam{Effort: shared.ReasoningEffort(req.Effort)}
+	}
 	if caps.Reasoning {
-		if req.Effort != "" {
-			params.Reasoning = shared.ReasoningParam{Effort: shared.ReasoningEffort(req.Effort)}
-		}
 		params.Include = []responses.ResponseIncludable{responses.ResponseIncludableReasoningEncryptedContent}
 	}
 	return params, nil

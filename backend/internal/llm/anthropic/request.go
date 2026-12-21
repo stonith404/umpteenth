@@ -98,9 +98,9 @@ func thinkingConfig(t traits, effort llm.Effort, forced bool, maxTokens int64) a
 		}
 		return adaptive
 	case thinkingBudget:
-		// Budget models only think for medium effort, and never while a tool call is forced
+		// Budget models only think above low effort, and never while a tool call is forced
 		budget := int64(0)
-		if effort == llm.EffortMedium {
+		if effort != "" && effort != llm.EffortLow {
 			budget = 4096
 		}
 		budget = min(budget, maxTokens/2)

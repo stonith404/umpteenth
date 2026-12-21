@@ -32,10 +32,14 @@ type WorkspaceSettings struct {
 	AgentModelID      *string `json:"agentModelId"`
 	UtilityModelID    *string `json:"utilityModelId"`
 	ReflectionModelID *string `json:"reflectionModelId"`
-	DefaultImage      string  `json:"defaultImage"`
-	DefaultLimits     Limits  `json:"defaultLimits"`
-	DailySpendLimit   float64 `json:"dailySpendLimitUsd" doc:"0 means no limit"`
-	RetentionDays     int     `json:"retentionDays" minimum:"1"`
+	// Each model setting has a reasoning effort level, sent only when the model accepts it, so the provider's default applies when it is unset
+	AgentEffort      *string `json:"agentEffort"`
+	UtilityEffort    *string `json:"utilityEffort"`
+	ReflectionEffort *string `json:"reflectionEffort"`
+	DefaultImage     string  `json:"defaultImage"`
+	DefaultLimits    Limits  `json:"defaultLimits"`
+	DailySpendLimit  float64 `json:"dailySpendLimitUsd" doc:"0 means no limit"`
+	RetentionDays    int     `json:"retentionDays" minimum:"1"`
 	// Notifications go to a webhook for the events listed in NotifyOn, signed with a workspace secret when NotifySecret names one
 	NotifyWebhookURL *string  `json:"notifyWebhookUrl"`
 	NotifyOn         []string `json:"notifyOn" enum:"run.failed,run.fell_back,job.demoted"`
@@ -126,6 +130,9 @@ func (m *Module) Get(ctx context.Context, workspaceID string) (WorkspaceSettings
 		"agentModelId":       &s.AgentModelID,
 		"utilityModelId":     &s.UtilityModelID,
 		"reflectionModelId":  &s.ReflectionModelID,
+		"agentEffort":        &s.AgentEffort,
+		"utilityEffort":      &s.UtilityEffort,
+		"reflectionEffort":   &s.ReflectionEffort,
 		"defaultImage":       &s.DefaultImage,
 		"defaultLimits":      &s.DefaultLimits,
 		"dailySpendLimitUsd": &s.DailySpendLimit,
@@ -202,6 +209,9 @@ type updateInput struct {
 		AgentModelID      *string  `json:"agentModelId,omitempty"`
 		UtilityModelID    *string  `json:"utilityModelId,omitempty"`
 		ReflectionModelID *string  `json:"reflectionModelId,omitempty"`
+		AgentEffort       *string  `json:"agentEffort,omitempty" maxLength:"32" doc:"Reasoning effort level of the agent model, where an empty value leaves the provider's default"`
+		UtilityEffort     *string  `json:"utilityEffort,omitempty" maxLength:"32" doc:"Reasoning effort level of the utility model, or of the agent model when the role has none of its own, where an empty value leaves the agent's level or the provider's default"`
+		ReflectionEffort  *string  `json:"reflectionEffort,omitempty" maxLength:"32" doc:"Reasoning effort level of the reflection model, or of the agent model when the role has none of its own, where an empty value leaves the agent's level or the provider's default"`
 		DefaultImage      *string  `json:"defaultImage,omitempty" maxLength:"500" doc:"An empty value resets to the server default"`
 		DefaultLimits     *Limits  `json:"defaultLimits,omitempty"`
 		DailySpendLimit   *float64 `json:"dailySpendLimitUsd,omitempty" minimum:"0"`
@@ -226,7 +236,17 @@ func (m *Module) update(ctx context.Context, in *updateInput) (*settingsOutput, 
 	}
 	stored := map[string]*string{"agentModelId": current.AgentModelID, "utilityModelId": current.UtilityModelID, "reflectionModelId": current.ReflectionModelID}
 	for field, id := range map[string]*string{"agentModelId": b.AgentModelID, "utilityModelId": b.UtilityModelID, "reflectionModelId": b.ReflectionModelID} {
-		if id == nil || *id == "" || (stored[field] != nil && *stored[field] == *id) {
+		if id == nil {
+			continue
+		}
+		updates[field] = emptyToNil(*id)
+		if (stored[field] == nil && *id == "") || (stored[field] != nil && *stored[field] == *id) {
+			continue
+		}
+
+		// A level was picked for its model, so a changed model drops it unless the same request sets one
+		updates[strings.Replace(field, "ModelId", "Effort", 1)] = nil
+		if *id == "" {
 			continue
 		}
 		ok, err := m.models.ModelExists(ctx, wid, *id)
@@ -238,14 +258,10 @@ func (m *Module) update(ctx context.Context, in *updateInput) (*settingsOutput, 
 		}
 	}
 
-	if b.AgentModelID != nil {
-		updates["agentModelId"] = emptyToNil(*b.AgentModelID)
-	}
-	if b.UtilityModelID != nil {
-		updates["utilityModelId"] = emptyToNil(*b.UtilityModelID)
-	}
-	if b.ReflectionModelID != nil {
-		updates["reflectionModelId"] = emptyToNil(*b.ReflectionModelID)
+	for key, effort := range map[string]*string{"agentEffort": b.AgentEffort, "utilityEffort": b.UtilityEffort, "reflectionEffort": b.ReflectionEffort} {
+		if effort != nil {
+			updates[key] = emptyToNil(*effort)
+		}
 	}
 	resetImage := false
 	if b.DefaultImage != nil {

@@ -100,7 +100,7 @@ func (p *Provider) Stream(ctx context.Context, req llm.Request, onDelta func(llm
 func (p *Provider) streamChat(ctx context.Context, req llm.Request, onDelta func(llm.Delta)) (*llm.Response, error) {
 	// OpenAI's API rejects max_tokens for reasoning models, so it gets max_completion_tokens even for a model the catalog doesn't list, such as one added by hand or dropped once models.dev marks it deprecated
 	_, known := llm.LookupModel(llm.KindOpenAI, req.Model)
-	params, err := buildParams(req, p.Caps(req.Model), known || p.openAIAPI)
+	params, err := buildParams(req, known || p.openAIAPI)
 	if err != nil {
 		return nil, fmt.Errorf("openai: %w", err)
 	}

@@ -80,6 +80,11 @@ type JobDto struct {
 	Instruction         string          `json:"instruction"`
 	Spec                Spec            `json:"spec"`
 	ModelID             *string         `json:"modelId"`
+	Effort              *string         `json:"effort" doc:"Reasoning effort level of the job's agent model, null when unset, which leaves the workspace's agent effort on the agent model and the provider's default on a model of the job's own"`
+	UtilityModelID      *string         `json:"utilityModelId" doc:"The job's utility model, null for the workspace's"`
+	UtilityEffort       *string         `json:"utilityEffort" doc:"Reasoning effort level of the job's utility model, null when unset"`
+	ReflectionModelID   *string         `json:"reflectionModelId" doc:"The job's reflection model, null for the workspace's"`
+	ReflectionEffort    *string         `json:"reflectionEffort" doc:"Reasoning effort level of the job's reflection model, null when unset"`
 	Image               *string         `json:"image"`
 	Network             string          `json:"network" enum:"none,internet,allowlist,unrestricted"`
 	AllowedDomains      []string        `json:"allowedDomains"`
@@ -111,6 +116,11 @@ func toDto(j jobsdb.Job) (JobDto, error) {
 		Name:                j.Name,
 		Instruction:         j.Instruction,
 		ModelID:             j.ModelID,
+		Effort:              j.Effort,
+		UtilityModelID:      j.UtilityModelID,
+		UtilityEffort:       j.UtilityEffort,
+		ReflectionModelID:   j.ReflectionModelID,
+		ReflectionEffort:    j.ReflectionEffort,
 		Image:               j.Image,
 		Network:             j.Network,
 		AllowPrivateNetwork: j.AllowPrivateNetwork,

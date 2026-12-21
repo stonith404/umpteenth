@@ -99,11 +99,10 @@ func TestStreamText(t *testing.T) {
 
 	var deltas []llm.Delta
 	resp, err := p.Stream(context.Background(), llm.Request{
-		Model:     "gpt-4.1",
+		Model:     "gpt-5.2",
 		System:    []llm.Block{{Text: "You are Umpteenth.", CacheBreakpoint: true}, {Text: "Job: report the build."}},
 		Messages:  []llm.Message{userText("Did the build pass?")},
 		MaxTokens: 1000,
-		Effort:    llm.EffortMedium,
 	}, collect(&deltas))
 	require.NoError(t, err)
 
@@ -124,7 +123,7 @@ func TestStreamText(t *testing.T) {
 	assert.JSONEq(t, `{"role":"user","content":"Did the build pass?"}`, gjson.GetBytes(body, "messages.1").Raw)
 	assert.Equal(t, int64(1000), gjson.GetBytes(body, "max_completion_tokens").Int())
 	assert.False(t, gjson.GetBytes(body, "max_tokens").Exists())
-	assert.False(t, gjson.GetBytes(body, "reasoning_effort").Exists(), "GPT-4.1 is not a reasoning model")
+	assert.False(t, gjson.GetBytes(body, "reasoning_effort").Exists(), "a request without a level leaves the provider's default")
 	assert.False(t, gjson.GetBytes(body, "tools").Exists())
 }
 
@@ -133,7 +132,7 @@ func TestStreamParallelToolCallsAcrossChunks(t *testing.T) {
 
 	var deltas []llm.Delta
 	req := llm.Request{
-		Model:    "gpt-5",
+		Model:    "gpt-5.4",
 		Messages: []llm.Message{userText("Weather in Paris and Berlin?")},
 		Tools:    []llm.ToolDef{weatherTool},
 		Effort:   llm.EffortLow,
@@ -228,12 +227,12 @@ func TestOllamaReasoningAndWholeToolCalls(t *testing.T) {
 	assert.Equal(t, llm.StopToolUse, resp.Stop)
 	assert.Equal(t, llm.Usage{Input: 283, Output: 78}, resp.Usage)
 
-	// No key means no Authorization header, unknown models get max_tokens and no reasoning_effort
+	// No key means no Authorization header, unknown models get max_tokens, and the level the caller picked is sent even though the catalog doesn't know the model
 	body := api.body(0)
 	assert.Empty(t, api.headers[0].Get("Authorization"))
 	assert.Equal(t, int64(400), gjson.GetBytes(body, "max_tokens").Int())
 	assert.False(t, gjson.GetBytes(body, "max_completion_tokens").Exists())
-	assert.False(t, gjson.GetBytes(body, "reasoning_effort").Exists())
+	assert.Equal(t, "medium", gjson.GetBytes(body, "reasoning_effort").String())
 
 	// Reasoning is not sent back, since Chat Completions has no field for it
 	_, err = p.Stream(context.Background(), llm.Request{Model: "qwen3.8:27b-q4_K_M", Messages: []llm.Message{userText("Hi"), resp.Message}}, nil)
@@ -289,14 +288,14 @@ func TestMissingToolCallIDsAreFilledIn(t *testing.T) {
 
 func TestRefusal(t *testing.T) {
 	_, p := newFakeAPI(t, "sk-test", reply{fixture: "refusal.sse"})
-	resp, err := p.Stream(context.Background(), llm.Request{Model: "gpt-4.1", Messages: []llm.Message{userText("...")}}, nil)
+	resp, err := p.Stream(context.Background(), llm.Request{Model: "gpt-5.2", Messages: []llm.Message{userText("...")}}, nil)
 	require.NoError(t, err)
 	assert.Equal(t, llm.StopRefusal, resp.Stop)
 	assert.Equal(t, "I'm sorry, I can't help with that.", resp.Message.Text())
 
 	// Structured reports the refusal as ErrRefusal
 	var out map[string]any
-	_, err = llm.Structured(context.Background(), p, llm.Request{Model: "gpt-4.1", Messages: []llm.Message{userText("...")}, OutputSchema: json.RawMessage(`{"type":"object"}`)}, &out)
+	_, err = llm.Structured(context.Background(), p, llm.Request{Model: "gpt-5.2", Messages: []llm.Message{userText("...")}, OutputSchema: json.RawMessage(`{"type":"object"}`)}, &out)
 	require.ErrorIs(t, err, llm.ErrRefusal)
 }
 
@@ -309,11 +308,11 @@ type criteria struct {
 
 func TestStructuredNative(t *testing.T) {
 	api, p := newFakeAPI(t, "sk-test", reply{fixture: "structured_native.sse"})
-	require.True(t, p.Caps("gpt-4.1").JSONSchema)
+	require.True(t, p.Caps("gpt-5.2").JSONSchema)
 
 	var out criteria
 	_, err := llm.Structured(context.Background(), p, llm.Request{
-		Model:        "gpt-4.1",
+		Model:        "gpt-5.2",
 		Messages:     []llm.Message{userText("Compile the success criteria.")},
 		OutputSchema: criteriaSchema,
 		OutputName:   "success criteria",
@@ -413,7 +412,7 @@ func TestErrors(t *testing.T) {
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
 			api, p := newFakeAPI(t, "sk-test", reply{status: tc.status, body: tc.body})
-			_, err := p.Stream(context.Background(), llm.Request{Model: "gpt-4.1", Messages: []llm.Message{userText("Hi")}}, nil)
+			_, err := p.Stream(context.Background(), llm.Request{Model: "gpt-5.2", Messages: []llm.Message{userText("Hi")}}, nil)
 
 			// The error carries the status and the API's message, after at most two retries
 			var apiErr *llm.APIError
@@ -431,7 +430,7 @@ func TestErrors(t *testing.T) {
 func TestStreamErrors(t *testing.T) {
 	// An OpenRouter error inside the stream becomes an APIError with the upstream status from its code, so an overloaded upstream is retried
 	_, p := newFakeAPI(t, "", reply{fixture: "stream_error.sse"})
-	_, err := p.Stream(context.Background(), llm.Request{Model: "openai/gpt-5", Messages: []llm.Message{userText("Hi")}}, nil)
+	_, err := p.Stream(context.Background(), llm.Request{Model: "openai/gpt-5.4", Messages: []llm.Message{userText("Hi")}}, nil)
 	var apiErr *llm.APIError
 	require.ErrorAs(t, err, &apiErr)
 	assert.Equal(t, 502, apiErr.StatusCode)
@@ -441,7 +440,7 @@ func TestStreamErrors(t *testing.T) {
 
 	// A stream cut off before finish_reason is an error, not a partial answer
 	_, p = newFakeAPI(t, "", reply{fixture: "truncated.sse"})
-	_, err = p.Stream(context.Background(), llm.Request{Model: "gpt-4.1", Messages: []llm.Message{userText("Hi")}}, nil)
+	_, err = p.Stream(context.Background(), llm.Request{Model: "gpt-5.2", Messages: []llm.Message{userText("Hi")}}, nil)
 	require.ErrorContains(t, err, "stream ended")
 }
 
@@ -475,7 +474,7 @@ func TestStreamCutOffMidAnswerIsTransient(t *testing.T) {
 			p, err := New(llm.Config{APIKey: "test-key", BaseURL: srv.URL + "/v1", HTTPClient: &http.Client{Transport: transport}})
 			require.NoError(t, err)
 
-			_, err = p.Stream(context.Background(), llm.Request{Model: "gpt-4.1", Messages: []llm.Message{userText("Hi")}}, nil)
+			_, err = p.Stream(context.Background(), llm.Request{Model: "gpt-5.2", Messages: []llm.Message{userText("Hi")}}, nil)
 			require.Equal(t, tc.proto, proto.Load())
 			require.Error(t, err)
 			assert.True(t, llm.IsTransient(err), "a dropped stream must be retried, got %v", err)
@@ -489,10 +488,10 @@ func TestCapsDefaults(t *testing.T) {
 	// Unknown models can call tools but get the submit-tool fallback for structured output
 	assert.Equal(t, llm.Caps{Tools: true, ParallelTools: true, Context: 32_768}, p.Caps("qwen3.8:27b-q4_K_M"))
 
-	caps := p.Caps("gpt-5-2025-08-07")
+	caps := p.Caps("gpt-5.2-2025-12-11")
 	assert.True(t, caps.JSONSchema)
 	assert.True(t, caps.Reasoning)
-	assert.Equal(t, 272_000, caps.Context, "the input limit, since GPT-5 shares its window with the answer")
+	assert.Equal(t, 272_000, caps.Context, "the input limit, since GPT-5.2 shares its window with the answer")
 }
 
 func TestStrictModeOnlyForStrictCompatibleSchemas(t *testing.T) {
@@ -522,7 +521,7 @@ func TestStreamStopsAtTheAnswerLimit(t *testing.T) {
 	p, err := New(llm.Config{BaseURL: srv.URL + "/v1"})
 	require.NoError(t, err)
 
-	_, err = p.Stream(context.Background(), llm.Request{Model: "gpt-4.1", Messages: []llm.Message{userText("Hi")}}, nil)
+	_, err = p.Stream(context.Background(), llm.Request{Model: "gpt-5.2", Messages: []llm.Message{userText("Hi")}}, nil)
 	require.ErrorIs(t, err, llm.ErrAnswerTooLarge)
 }
 
@@ -542,7 +541,7 @@ func TestStreamStopsAtTheToolCallLimit(t *testing.T) {
 	require.NoError(t, err)
 
 	announced := 0
-	_, err = p.Stream(context.Background(), llm.Request{Model: "gpt-4.1", Messages: []llm.Message{userText("Hi")}}, func(d llm.Delta) {
+	_, err = p.Stream(context.Background(), llm.Request{Model: "gpt-5.2", Messages: []llm.Message{userText("Hi")}}, func(d llm.Delta) {
 		if d.Type == llm.DeltaToolCall {
 			announced++
 		}

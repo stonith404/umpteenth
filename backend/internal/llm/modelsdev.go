@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"math"
 	"regexp"
 	"slices"
@@ -20,6 +21,10 @@ type modelsDevModel struct {
 	Name             string `json:"name"`
 	ToolCall         bool   `json:"tool_call"`
 	Reasoning        bool   `json:"reasoning"`
+	ReasoningOptions []struct {
+		Type   string   `json:"type"`
+		Values []string `json:"values"`
+	} `json:"reasoning_options"`
 	StructuredOutput bool   `json:"structured_output"`
 	Status           string `json:"status"`
 	Modalities       struct {
@@ -49,6 +54,8 @@ type modelsDevModel struct {
 }
 
 type modelsDevProvider struct {
+	// API is the base URL of an OpenAI-compatible host, which matches the base URL of a provider that calls it
+	API    string                    `json:"api"`
 	Models map[string]modelsDevModel `json:"models"`
 }
 
@@ -70,7 +77,7 @@ func ParseModelsDev(data []byte, fetchedAt time.Time) (*ModelCatalog, error) {
 		return nil, fmt.Errorf("invalid models.dev document: %w", err)
 	}
 
-	c := &ModelCatalog{FetchedAt: fetchedAt.Unix(), Models: []CatalogEntry{}, Families: map[string]Caps{}}
+	c := &ModelCatalog{FetchedAt: fetchedAt.Unix(), Models: []CatalogEntry{}, Families: map[string]Caps{}, FamilyEfforts: map[string][]string{}, HostEfforts: map[string]map[string][]string{}}
 
 	// The first-party providers become the catalog agents can pick from
 	for kind, id := range catalogProviders {
@@ -98,8 +105,64 @@ func ParseModelsDev(data []byte, fetchedAt time.Time) (*ModelCatalog, error) {
 	}
 	for key, models := range votes {
 		c.Families[key] = familyCaps(models)
+		if efforts := familyEfforts(models); len(efforts) > 0 {
+			c.FamilyEfforts[key] = efforts
+		}
+	}
+
+	// A host keeps only the levels that differ from its model's family, since the family answers for the rest
+	// Hosts go in name order, so two that share a base URL settle it the same way on every regeneration
+	for _, name := range slices.Sorted(maps.Keys(doc)) {
+		provider := doc[name]
+		if provider.API == "" {
+			continue
+		}
+		for id, m := range provider.Models {
+			if !m.Reasoning || slices.Equal(effortLevels(m), c.FamilyEfforts[FamilyKey(id)]) {
+				continue
+			}
+			key := hostKey(provider.API)
+			if c.HostEfforts[key] == nil {
+				c.HostEfforts[key] = map[string][]string{}
+			}
+			c.HostEfforts[key][id] = effortLevels(m)
+		}
 	}
 	return c, nil
+}
+
+// effortLevels returns the reasoning effort levels a model accepts, or nil when it takes none
+func effortLevels(m modelsDevModel) []string {
+	for _, o := range m.ReasoningOptions {
+		if o.Type == "effort" && len(o.Values) > 0 {
+			return o.Values
+		}
+	}
+	return nil
+}
+
+// familyEfforts settles the family's effort levels as the list most of its reasoning hosts accept
+func familyEfforts(models []modelsDevModel) []string {
+	counts := map[string]int{}
+	lists := map[string][]string{}
+	for _, m := range models {
+		if !m.Reasoning {
+			continue
+		}
+		levels := effortLevels(m)
+		key := strings.Join(levels, ",")
+		counts[key]++
+		lists[key] = levels
+	}
+
+	// Ties go to the alphabetically first list, so a regenerated catalog doesn't change at random
+	best := ""
+	for key, n := range counts {
+		if n > counts[best] || (n == counts[best] && key < best) {
+			best = key
+		}
+	}
+	return lists[best]
 }
 
 // catalogEntries keeps the models an agent can run on: text in and out, tool calling, a known context window and a price
@@ -126,7 +189,7 @@ func catalogEntries(kind string, models map[string]modelsDevModel) []CatalogEntr
 				continue
 			}
 		}
-		out = append(out, CatalogEntry{Kind: kind, Model: id, Label: modelLabel(m), Caps: modelCaps(kind, m), Price: modelPrice(m)})
+		out = append(out, CatalogEntry{Kind: kind, Model: id, Label: modelLabel(m), Caps: modelCaps(kind, m), Price: modelPrice(m), Efforts: effortLevels(m)})
 	}
 	return out
 }

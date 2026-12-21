@@ -29,8 +29,8 @@ func (q *Queries) ArchiveJob(ctx context.Context, arg ArchiveJobParams) (int64, 
 }
 
 const createJob = `-- name: CreateJob :exec
-INSERT INTO jobs (id, workspace_id, name, instruction, spec, model_id, image, network, allowed_domains, allow_private_network, run_as_root, limits, mounts, self_improve, graduate, concurrency, cron, timezone, paused, created_by, created_at, updated_at)
-VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $21)
+INSERT INTO jobs (id, workspace_id, name, instruction, spec, model_id, effort, utility_model_id, utility_effort, reflection_model_id, reflection_effort, image, network, allowed_domains, allow_private_network, run_as_root, limits, mounts, self_improve, graduate, concurrency, cron, timezone, paused, created_by, created_at, updated_at)
+VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22, $23, $24, $25, $26, $26)
 `
 
 type CreateJobParams struct {
@@ -40,6 +40,11 @@ type CreateJobParams struct {
 	Instruction         string
 	Spec                string
 	ModelID             *string
+	Effort              *string
+	UtilityModelID      *string
+	UtilityEffort       *string
+	ReflectionModelID   *string
+	ReflectionEffort    *string
 	Image               *string
 	Network             string
 	AllowedDomains      string
@@ -65,6 +70,11 @@ func (q *Queries) CreateJob(ctx context.Context, arg CreateJobParams) error {
 		arg.Instruction,
 		arg.Spec,
 		arg.ModelID,
+		arg.Effort,
+		arg.UtilityModelID,
+		arg.UtilityEffort,
+		arg.ReflectionModelID,
+		arg.ReflectionEffort,
 		arg.Image,
 		arg.Network,
 		arg.AllowedDomains,
@@ -116,7 +126,7 @@ func (q *Queries) DeleteState(ctx context.Context, arg DeleteStateParams) (int64
 }
 
 const getJob = `-- name: GetJob :one
-SELECT id, workspace_id, name, instruction, spec, model_id, image, network, allowed_domains, allow_private_network, run_as_root, limits, self_improve, graduate, graduated_version, playbook_version, concurrency, cron, timezone, next_run_at, webhook_token_hash, run_counter, created_by, created_at, updated_at, archived_at, instruction_changed_at, paused, mounts FROM jobs WHERE workspace_id = $1 AND id = $2 AND archived_at IS NULL
+SELECT id, workspace_id, name, instruction, spec, model_id, image, network, allowed_domains, allow_private_network, run_as_root, limits, self_improve, graduate, graduated_version, playbook_version, concurrency, cron, timezone, next_run_at, webhook_token_hash, run_counter, created_by, created_at, updated_at, archived_at, instruction_changed_at, paused, mounts, effort, utility_model_id, utility_effort, reflection_model_id, reflection_effort FROM jobs WHERE workspace_id = $1 AND id = $2 AND archived_at IS NULL
 `
 
 type GetJobParams struct {
@@ -157,12 +167,17 @@ func (q *Queries) GetJob(ctx context.Context, arg GetJobParams) (Job, error) {
 		&i.InstructionChangedAt,
 		&i.Paused,
 		&i.Mounts,
+		&i.Effort,
+		&i.UtilityModelID,
+		&i.UtilityEffort,
+		&i.ReflectionModelID,
+		&i.ReflectionEffort,
 	)
 	return i, err
 }
 
 const getJobUnscoped = `-- name: GetJobUnscoped :one
-SELECT id, workspace_id, name, instruction, spec, model_id, image, network, allowed_domains, allow_private_network, run_as_root, limits, self_improve, graduate, graduated_version, playbook_version, concurrency, cron, timezone, next_run_at, webhook_token_hash, run_counter, created_by, created_at, updated_at, archived_at, instruction_changed_at, paused, mounts FROM jobs WHERE id = $1
+SELECT id, workspace_id, name, instruction, spec, model_id, image, network, allowed_domains, allow_private_network, run_as_root, limits, self_improve, graduate, graduated_version, playbook_version, concurrency, cron, timezone, next_run_at, webhook_token_hash, run_counter, created_by, created_at, updated_at, archived_at, instruction_changed_at, paused, mounts, effort, utility_model_id, utility_effort, reflection_model_id, reflection_effort FROM jobs WHERE id = $1
 `
 
 // unscoped: used by the job actor and webhooks, which are keyed by the globally unique job ID and then act within the job's workspace
@@ -199,6 +214,11 @@ func (q *Queries) GetJobUnscoped(ctx context.Context, id string) (Job, error) {
 		&i.InstructionChangedAt,
 		&i.Paused,
 		&i.Mounts,
+		&i.Effort,
+		&i.UtilityModelID,
+		&i.UtilityEffort,
+		&i.ReflectionModelID,
+		&i.ReflectionEffort,
 	)
 	return i, err
 }
@@ -522,11 +542,12 @@ func (q *Queries) StateUsage(ctx context.Context, jobID string) (StateUsageRow, 
 const updateJob = `-- name: UpdateJob :execrows
 UPDATE jobs SET name = $1, instruction = $2, spec = $3,
   instruction_changed_at = CASE WHEN instruction <> $2 THEN $4 ELSE instruction_changed_at END,
-  model_id = $5, image = $6, network = $7,
-  allowed_domains = $8, allow_private_network = $9, run_as_root = $10,
-  limits = $11, mounts = $12, self_improve = $13, graduate = $14, concurrency = $15,
-  cron = $16, timezone = $17, paused = $18, updated_at = $4
-WHERE workspace_id = $19 AND id = $20 AND archived_at IS NULL AND updated_at = $21
+  model_id = $5, effort = $6, utility_model_id = $7, utility_effort = $8,
+  reflection_model_id = $9, reflection_effort = $10, image = $11, network = $12,
+  allowed_domains = $13, allow_private_network = $14, run_as_root = $15,
+  limits = $16, mounts = $17, self_improve = $18, graduate = $19, concurrency = $20,
+  cron = $21, timezone = $22, paused = $23, updated_at = $4
+WHERE workspace_id = $24 AND id = $25 AND archived_at IS NULL AND updated_at = $26
 `
 
 type UpdateJobParams struct {
@@ -535,6 +556,11 @@ type UpdateJobParams struct {
 	Spec                string
 	UpdatedAt           int64
 	ModelID             *string
+	Effort              *string
+	UtilityModelID      *string
+	UtilityEffort       *string
+	ReflectionModelID   *string
+	ReflectionEffort    *string
 	Image               *string
 	Network             string
 	AllowedDomains      string
@@ -562,6 +588,11 @@ func (q *Queries) UpdateJob(ctx context.Context, arg UpdateJobParams) (int64, er
 		arg.Spec,
 		arg.UpdatedAt,
 		arg.ModelID,
+		arg.Effort,
+		arg.UtilityModelID,
+		arg.UtilityEffort,
+		arg.ReflectionModelID,
+		arg.ReflectionEffort,
 		arg.Image,
 		arg.Network,
 		arg.AllowedDomains,

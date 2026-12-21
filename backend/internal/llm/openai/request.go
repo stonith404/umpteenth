@@ -14,7 +14,7 @@ import (
 
 // buildParams translates a provider-agnostic request into a Chat Completions request that every OpenAI-compatible server understands
 // openAIFields reports whether the request goes to OpenAI's API or names an OpenAI catalog model, which unlocks OpenAI-only fields such as max_completion_tokens
-func buildParams(req llm.Request, caps llm.Caps, openAIFields bool) (openai.ChatCompletionNewParams, error) {
+func buildParams(req llm.Request, openAIFields bool) (openai.ChatCompletionNewParams, error) {
 	params := openai.ChatCompletionNewParams{
 		Model:         req.Model,
 		StreamOptions: openai.ChatCompletionStreamOptionsParam{IncludeUsage: openai.Bool(true)},
@@ -70,8 +70,8 @@ func buildParams(req llm.Request, caps llm.Caps, openAIFields bool) (openai.Chat
 		}
 	}
 
-	// Only reasoning models accept reasoning_effort, others reject the request
-	if caps.Reasoning && req.Effort != "" {
+	// Callers only set a level the model accepts, since models without reasoning reject reasoning_effort
+	if req.Effort != "" {
 		params.ReasoningEffort = shared.ReasoningEffort(req.Effort)
 	}
 	return params, nil

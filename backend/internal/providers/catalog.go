@@ -53,6 +53,11 @@ func (c *catalogStore) load(ctx context.Context) error {
 	if err != nil {
 		return fmt.Errorf("the stored model catalog is invalid: %w", err)
 	}
+
+	// A catalog an older version stored has no effort levels, so the one in use stays until the next refresh replaces it
+	if catalog.FamilyEfforts == nil {
+		return nil
+	}
 	llm.SetCatalog(catalog)
 	return nil
 }

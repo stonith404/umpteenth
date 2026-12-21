@@ -72,11 +72,11 @@ func (s storedCaps) Caps(string) llm.Caps { return s.caps }
 
 // OpenAI's own API must get max_completion_tokens for every model, not only for the ones the catalog lists right now
 func TestOpenAIAPIGetsMaxCompletionTokensForModelsOutsideTheCatalog(t *testing.T) {
-	withoutGPT5 := *llm.CurrentCatalog()
-	withoutGPT5.Models = nil
+	withoutModel := *llm.CurrentCatalog()
+	withoutModel.Models = nil
 	for _, e := range llm.CurrentCatalog().Models {
-		if e.Model != "gpt-5" {
-			withoutGPT5.Models = append(withoutGPT5.Models, e)
+		if e.Model != "gpt-5.4" {
+			withoutModel.Models = append(withoutModel.Models, e)
 		}
 	}
 
@@ -88,7 +88,7 @@ func TestOpenAIAPIGetsMaxCompletionTokensForModelsOutsideTheCatalog(t *testing.T
 		// An admin adds a model by hand that the catalog doesn't list
 		{name: "model added by hand", model: "o4-mini", catalog: llm.CurrentCatalog()},
 		// A refresh drops a model once models.dev marks it deprecated, while OpenAI still serves it and workspaces still use it
-		{name: "model dropped from the catalog", model: "gpt-5", catalog: &withoutGPT5},
+		{name: "model dropped from the catalog", model: "gpt-5.4", catalog: &withoutModel},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

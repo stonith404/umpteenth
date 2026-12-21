@@ -284,13 +284,6 @@ func initServices(ctx context.Context, cfg *config.Config, db *database.DB, acto
 			Notifier: notifiers{svc.jobs, svc.reflection, svc.notifications}, Cancel: svc.runs, Live: registry, Bus: bus, Storage: fileStorage,
 			HostID:         hostID,
 			CACertificates: caCertificates,
-			UtilityModel: func(ctx context.Context, wid string) (string, error) {
-				ws, err := svc.settings.Get(ctx, wid)
-				if err != nil || ws.UtilityModelID == nil {
-					return "", err
-				}
-				return *ws.UtilityModelID, nil
-			},
 		})
 		svc.runs.SetRunner(r)
 		svc.reflection.SetMainTester(r)

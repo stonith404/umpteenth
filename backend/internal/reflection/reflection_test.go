@@ -245,7 +245,7 @@ func TestReflectAppliesOperationsAsANewVersion(t *testing.T) {
 		}}),
 	)
 
-	m := newModule(db, pb, provider, runner.JobConfig{Instruction: "Summarize the top stories", BaseImage: "sandbox:latest", ModelID: "m1", Env: map[string]string{"API_KEY": "topsecret-value"}})
+	m := newModule(db, pb, provider, runner.JobConfig{Instruction: "Summarize the top stories", BaseImage: "sandbox:latest", ModelID: "m1", ReflectionModelID: "m1", Env: map[string]string{"API_KEY": "topsecret-value"}})
 	res := reflectOn(t, m, wid, runID)
 
 	// The model saw the candidate and never the secret, and the second request explained the rejection
@@ -316,7 +316,7 @@ func TestReflectOnlyAppliesADockerfileThatBuilds(t *testing.T) {
 		}}),
 	)
 	images := &fakeImages{}
-	m := newModule(db, pb, provider, runner.JobConfig{Instruction: "Plot the data", BaseImage: "sandbox:latest", Network: sandbox.NetworkInternet, ModelID: "m1"})
+	m := newModule(db, pb, provider, runner.JobConfig{Instruction: "Plot the data", BaseImage: "sandbox:latest", Network: sandbox.NetworkInternet, ModelID: "m1", ReflectionModelID: "m1"})
 	m.deps.Images = images
 	res := reflectOn(t, m, wid, runID)
 
@@ -363,7 +363,7 @@ func TestReflectNeverBuildsADockerfileOfAJobWithoutInternet(t *testing.T) {
 		op(playbook.OpAddLearning, map[string]any{"text": "The package is preinstalled"}),
 	}}))
 	images := &fakeImages{}
-	m := newModule(db, pb, provider, runner.JobConfig{Instruction: "Plot the data", BaseImage: "sandbox:latest", Network: sandbox.NetworkNone, ModelID: "m1"})
+	m := newModule(db, pb, provider, runner.JobConfig{Instruction: "Plot the data", BaseImage: "sandbox:latest", Network: sandbox.NetworkNone, ModelID: "m1", ReflectionModelID: "m1"})
 	m.deps.Images = images
 	res := reflectOn(t, m, wid, runID)
 
@@ -729,7 +729,7 @@ func graduatedJob(t *testing.T, db *database.DB) (wid, jobID, runID string, pb *
 }
 
 var mp3Job = runner.JobConfig{
-	Instruction: "Download the latest video of the channel as MP3", BaseImage: "sandbox:latest", ModelID: "m1",
+	Instruction: "Download the latest video of the channel as MP3", BaseImage: "sandbox:latest", ModelID: "m1", ReflectionModelID: "m1",
 	Inputs: []string{"channel_url (string): YouTube channel URL"}, InputNames: []string{"channel_url"},
 	Outputs: []string{"video_id (string)", "mp3_size_bytes (integer)"}, OutputNames: []string{"video_id", "mp3_size_bytes"},
 	Graduate: true,

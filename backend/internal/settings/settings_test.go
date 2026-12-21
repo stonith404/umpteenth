@@ -50,6 +50,28 @@ func TestUpdateRejectsUnknownModelsAndResetsTheImage(t *testing.T) {
 	require.Equal(t, "default-image", out.Body.DefaultImage)
 }
 
+func TestChangingAModelDropsTheLevelPickedForIt(t *testing.T) {
+	db := testutil.NewDatabaseForTest(t)
+	wid := testutil.SeedWorkspace(t, db)
+	m := New(Dependencies{DB: db})
+	m.SetModels(fakeModels{"a": true, "b": true})
+	ctx := principal.WithPrincipal(t.Context(), principal.Principal{WorkspaceID: wid})
+	save := func(modelID, effort *string) *string {
+		in := &updateInput{}
+		in.Body.AgentModelID, in.Body.AgentEffort = modelID, effort
+		out, err := m.update(ctx, in)
+		require.NoError(t, err)
+		return out.Body.AgentEffort
+	}
+
+	// A level sent with the model or an unchanged model keeps it, while another model or none drops it
+	require.Equal(t, "max", *save(new("a"), new("max")))
+	require.Equal(t, "max", *save(new("a"), nil))
+	require.Nil(t, save(new("b"), nil))
+	require.Equal(t, "low", *save(nil, new("low")))
+	require.Nil(t, save(new(""), nil))
+}
+
 func TestUsageUnitDefaultsToPriceAndSwitchesToTokens(t *testing.T) {
 	db := testutil.NewDatabaseForTest(t)
 	wid := testutil.SeedWorkspace(t, db)

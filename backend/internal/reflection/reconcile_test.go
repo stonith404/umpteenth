@@ -28,7 +28,7 @@ func hostedModule(t *testing.T, db *database.DB, pb *playbook.Module, provider *
 		var err error
 		m, err = New(Dependencies{
 			DB: db, Actors: h, Bus: events.NewLocalBus(), Storage: storage.NewDatabaseStorage(db), Playbook: pb, Settings: fakeSettings{},
-			Models: fakeModels{provider}, Jobs: fakeJobs{runner.JobConfig{Instruction: "Summarize the top stories", BaseImage: "sandbox:latest", ModelID: "m1"}},
+			Models: fakeModels{provider}, Jobs: fakeJobs{runner.JobConfig{Instruction: "Summarize the top stories", BaseImage: "sandbox:latest", ModelID: "m1", ReflectionModelID: "m1"}},
 			Demotion: notDemoted{}, MaintenanceDisabled: true,
 		})
 		require.NoError(t, err)

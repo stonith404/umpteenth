@@ -381,6 +381,13 @@ func TestBudgetThinkingModel(t *testing.T) {
 	body = api.body(1)
 	assert.False(t, gjson.GetBytes(body, "thinking").Exists())
 	assert.Equal(t, int64(64_000), gjson.GetBytes(body, "max_tokens").Int())
+
+	// Opus 4.5 takes effort levels next to the budget, so a level above medium has to think too
+	_, err = p.Stream(context.Background(), llm.Request{Model: "claude-opus-4-5", Messages: []llm.Message{userText("Hi")}, Effort: llm.Effort("high")}, nil)
+	require.NoError(t, err)
+	body = api.body(2)
+	assert.Equal(t, "enabled", gjson.GetBytes(body, "thinking.type").String())
+	assert.Equal(t, "high", gjson.GetBytes(body, "output_config.effort").String())
 }
 
 func TestCacheBreakpointsStayWithinLimit(t *testing.T) {

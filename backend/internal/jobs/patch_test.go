@@ -61,6 +61,13 @@ func TestPatchKeepsOmittedFieldsAndClearsEmptyOnes(t *testing.T) {
 	require.Nil(t, f.Image)
 	require.False(t, f.RunAsRoot)
 
+	// A level goes with the model it was picked for, so changing only the model drops it, while a level sent along or an unchanged model keeps it
+	f = jobFields{ModelID: new("a"), Effort: new("max"), UtilityModelID: new("a"), UtilityEffort: new("max"), ReflectionModelID: new("a"), ReflectionEffort: new("max")}
+	jobPatch{ModelID: new("b"), UtilityModelID: new("b"), UtilityEffort: new("low"), ReflectionModelID: new("a")}.apply(&f)
+	require.Nil(t, f.Effort)
+	require.Equal(t, "low", *f.UtilityEffort)
+	require.Equal(t, "max", *f.ReflectionEffort)
+
 	// Whitespace-only text is empty once trimmed and is rejected
 	f = fields()
 	jobPatch{Name: new("   ")}.apply(&f)

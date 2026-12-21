@@ -63,7 +63,7 @@ type JobEditor interface {
 	ApplyLimits(ctx context.Context, workspaceID, jobID string, change, before playbook.LimitChange) error
 }
 
-// SettingsReader reads the workspace's reflection model and spend limit
+// SettingsReader reads the workspace's spend limit
 type SettingsReader interface {
 	Get(ctx context.Context, workspaceID string) (settings.WorkspaceSettings, error)
 }

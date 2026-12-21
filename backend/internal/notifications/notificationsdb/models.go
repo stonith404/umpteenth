@@ -69,6 +69,11 @@ type Job struct {
 	InstructionChangedAt *int64
 	Paused               bool
 	Mounts               string
+	Effort               *string
+	UtilityModelID       *string
+	UtilityEffort        *string
+	ReflectionModelID    *string
+	ReflectionEffort     *string
 }
 
 type JobMcpServer struct {

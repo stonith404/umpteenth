@@ -14,6 +14,7 @@
 	import LearningCard from './learning-card.svelte';
 	import LoadError from './load-error.svelte';
 	import McpServersCard from './mcp-servers-card.svelte';
+	import ModelsCard from './models-card.svelte';
 	import SandboxCard from './sandbox-card.svelte';
 	import ScheduleCard from './schedule-card.svelte';
 	import SecretsCard from './secrets-card.svelte';
@@ -57,7 +58,8 @@
 <div class="lg:grid-cols-toc grid grid-cols-1 gap-8">
 	<div class="flex min-w-0 flex-col gap-5">
 		<!-- Each card saves its own fields, so saving one never sends another card's edits along -->
-		<GeneralCard
+		<GeneralCard {job} settings={data.settings} />
+		<ModelsCard
 			{job}
 			models={data.models.data ?? []}
 			modelsError={data.models.error}
@@ -144,6 +146,7 @@
 		<TableOfContents
 			items={[
 				{ label: 'General' },
+				{ label: 'Models' },
 				{ label: 'Spec' },
 				{ label: 'Schedule' },
 				{ label: 'Sandbox' },

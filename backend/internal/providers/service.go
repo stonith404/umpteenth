@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"slices"
 	"strings"
 	"sync"
 
@@ -98,15 +99,24 @@ func (s *Service) resolve(ctx context.Context, workspaceID, modelID string, allo
 	if err != nil {
 		return nil, Model{}, err
 	}
-	return modelCaps{Provider: provider, model: model.Name, caps: caps}, model, nil
+	return modelCaps{Provider: provider, model: model.Name, caps: caps, efforts: modelEfforts(row.ProviderKind, row.ProviderBaseUrl, row.Model, caps)}, model, nil
+}
+
+// modelEfforts returns the reasoning effort levels a model accepts, none when its stored capabilities say it doesn't reason
+func modelEfforts(kind string, baseURL *string, model string, caps llm.Caps) []string {
+	if !caps.Reasoning {
+		return nil
+	}
+	return llm.Efforts(kind, deref(baseURL), model, modelSourceFor(kind, baseURL) == SourceCatalog)
 }
 
 // modelCaps answers Caps for the resolved model from its stored capabilities, so what an admin or a sync set decides how the model is called
 // Other model names still get the adapter's own answer
 type modelCaps struct {
 	llm.Provider
-	model string
-	caps  llm.Caps
+	model   string
+	caps    llm.Caps
+	efforts []string
 }
 
 func (m modelCaps) Caps(model string) llm.Caps {
@@ -114,6 +124,14 @@ func (m modelCaps) Caps(model string) llm.Caps {
 		return m.caps
 	}
 	return m.Provider.Caps(model)
+}
+
+// Stream drops a level the model doesn't accept, such as one picked for the model a setting named before, since providers reject it or silently think at their highest level instead
+func (m modelCaps) Stream(ctx context.Context, req llm.Request, onDelta func(llm.Delta)) (*llm.Response, error) {
+	if !slices.Contains(m.efforts, string(req.Effort)) {
+		req.Effort = ""
+	}
+	return m.Provider.Stream(ctx, req, onDelta)
 }
 
 func displayName(label *string, model string) string {

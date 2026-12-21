@@ -48,24 +48,20 @@ func (m *Module) reflect(ctx context.Context, run reflectiondb.GetRunRow) (resul
 	// The result remembers which change of the instruction this reflection saw, so recording it ends the reflections that change asks for
 	res.InstructionChangedAt = job.InstructionChangedAt
 
-	// Resolve the reflection model, which defaults to the job's own model
-	ws, err := m.deps.Settings.Get(ctx, run.WorkspaceID)
-	if err != nil {
-		return res, err
-	}
-	modelID := job.ModelID
-	if ws.ReflectionModelID != nil && *ws.ReflectionModelID != "" {
-		modelID = *ws.ReflectionModelID
-	}
-	if modelID == "" {
+	// The job's configuration resolved the reflection model and its effort level
+	if job.ReflectionModelID == "" {
 		return res, errors.New("no model is configured for reflection")
 	}
-	provider, model, err := m.deps.Models.Resolve(ctx, run.WorkspaceID, modelID)
+	provider, model, err := m.deps.Models.Resolve(ctx, run.WorkspaceID, job.ReflectionModelID)
 	if err != nil {
 		return res, fmt.Errorf("failed to load the reflection model: %w", err)
 	}
 
 	// Learning counts against the workspace's daily spend limit like runs do
+	ws, err := m.deps.Settings.Get(ctx, run.WorkspaceID)
+	if err != nil {
+		return res, err
+	}
 	if ws.DailySpendLimit > 0 {
 		spent, err := m.queries.SumSpentSince(ctx, reflectiondb.SumSpentSinceParams{WorkspaceID: run.WorkspaceID, Since: startOfDay(time.Now())})
 		if err != nil {
@@ -116,7 +112,7 @@ func (m *Module) reflect(ctx context.Context, run reflectiondb.GetRunRow) (resul
 		rejected bool
 	)
 	for attempt := range 2 {
-		ans, err = m.ask(ctx, provider, model, messages, &res)
+		ans, err = m.ask(ctx, provider, model, job.ReflectionEffort, messages, &res)
 		if err != nil {
 			return res, err
 		}
@@ -194,9 +190,9 @@ func (m *Module) stillClaimed(ctx context.Context, run reflectiondb.GetRunRow) (
 var askBackoff = []time.Duration{5 * time.Second, 20 * time.Second, time.Minute}
 
 // ask makes one structured model call, repeating it after transient provider failures, and adds its cost and tokens to the result
-func (m *Module) ask(ctx context.Context, provider llm.Provider, model runner.Model, messages []llm.Message, res *result) (answer, error) {
+func (m *Module) ask(ctx context.Context, provider llm.Provider, model runner.Model, effort llm.Effort, messages []llm.Message, res *result) (answer, error) {
 	for attempt := 0; ; attempt++ {
-		ans, err := m.askOnce(ctx, provider, model, messages, res)
+		ans, err := m.askOnce(ctx, provider, model, effort, messages, res)
 		if err == nil || attempt >= len(askBackoff) || !llm.IsTransient(err) || ctx.Err() != nil {
 			return ans, err
 		}
@@ -209,7 +205,7 @@ func (m *Module) ask(ctx context.Context, provider llm.Provider, model runner.Mo
 	}
 }
 
-func (m *Module) askOnce(ctx context.Context, provider llm.Provider, model runner.Model, messages []llm.Message, res *result) (answer, error) {
+func (m *Module) askOnce(ctx context.Context, provider llm.Provider, model runner.Model, effort llm.Effort, messages []llm.Message, res *result) (answer, error) {
 	callCtx, cancel := context.WithTimeout(ctx, callTimeout)
 	defer cancel()
 	var ans answer
@@ -217,7 +213,7 @@ func (m *Module) askOnce(ctx context.Context, provider llm.Provider, model runne
 		Model:        model.Name,
 		System:       []llm.Block{{Text: systemPrompt, CacheBreakpoint: true}},
 		Messages:     messages,
-		Effort:       llm.EffortMedium,
+		Effort:       effort,
 		OutputSchema: outputSchema,
 		OutputName:   "reflection",
 	}, &ans)

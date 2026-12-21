@@ -52,10 +52,22 @@ DELETE FROM models WHERE workspace_id = sqlc.arg(workspace_id) AND id = sqlc.arg
 
 -- name: ClearMissingModelSettings :exec
 -- Default models are stored as JSON strings in settings, which no foreign key covers, so a deleted model's ID is removed from them here
+-- The effort level of a role goes too once the model picked for it is missing, while a level set for a role that inherits the agent model stays
 DELETE FROM settings
 WHERE settings.workspace_id = sqlc.arg(workspace_id)
-  AND settings.key IN ('agentModelId', 'utilityModelId', 'reflectionModelId')
-  AND settings.value NOT IN (SELECT '"' || m.id || '"' FROM models m WHERE m.workspace_id = sqlc.arg(workspace_id));
+  AND ((settings.key IN ('agentModelId', 'utilityModelId', 'reflectionModelId')
+      AND settings.value NOT IN (SELECT '"' || m.id || '"' FROM models m WHERE m.workspace_id = sqlc.arg(workspace_id)))
+    OR (settings.key IN ('agentEffort', 'utilityEffort', 'reflectionEffort')
+      AND EXISTS (SELECT 1 FROM settings s WHERE s.workspace_id = sqlc.arg(workspace_id) AND s.key = REPLACE(settings.key, 'Effort', 'ModelId') AND s.value <> 'null'
+        AND s.value NOT IN (SELECT '"' || m.id || '"' FROM models m WHERE m.workspace_id = sqlc.arg(workspace_id)))));
+
+-- name: ClearJobEffortsOfModels :exec
+-- A job's effort level was picked for its own model, so deleting that model, alone or with its provider, clears the level before the foreign key clears the model
+UPDATE jobs SET
+  effort = CASE WHEN model_id IN (SELECT m.id FROM models m WHERE m.id = sqlc.narg(model_id) OR m.provider_id = sqlc.narg(provider_id)) THEN NULL ELSE effort END,
+  utility_effort = CASE WHEN utility_model_id IN (SELECT m.id FROM models m WHERE m.id = sqlc.narg(model_id) OR m.provider_id = sqlc.narg(provider_id)) THEN NULL ELSE utility_effort END,
+  reflection_effort = CASE WHEN reflection_model_id IN (SELECT m.id FROM models m WHERE m.id = sqlc.narg(model_id) OR m.provider_id = sqlc.narg(provider_id)) THEN NULL ELSE reflection_effort END
+WHERE jobs.workspace_id = sqlc.arg(workspace_id);
 
 -- name: ListProviderModels :many
 SELECT id, model, label, price_in, price_out, price_cache_read, price_cache_write, caps, synced, follow_catalog, unlisted_at FROM models

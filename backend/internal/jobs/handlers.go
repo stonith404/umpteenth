@@ -250,7 +250,7 @@ func (m *Module) applyPatch(ctx context.Context, wid, jobID string, edit func(*j
 	if err != nil {
 		return false, err
 	}
-	mountsBefore := slices.Clone(f.Mounts)
+	mountsBefore, modelsBefore := slices.Clone(f.Mounts), f.models()
 	edit(&f)
 	err = f.normalize()
 	if err != nil {
@@ -272,10 +272,12 @@ func (m *Module) applyPatch(ctx context.Context, wid, jobID string, edit func(*j
 	}
 
 	// Only a newly picked model or network is checked, so a job whose model or network was disabled since can still be edited
-	if deref(f.ModelID) != deref(current.ModelID) {
-		err = m.checkModel(ctx, wid, f.ModelID)
-		if err != nil {
-			return false, err
+	for field, id := range f.models() {
+		if deref(id) != deref(modelsBefore[field]) {
+			err = m.checkModel(ctx, wid, field, id)
+			if err != nil {
+				return false, err
+			}
 		}
 	}
 	if f.Network != current.Network {
@@ -301,6 +303,11 @@ func (m *Module) applyPatch(ctx context.Context, wid, jobID string, edit func(*j
 		Instruction:         f.Instruction,
 		Spec:                string(spec),
 		ModelID:             f.ModelID,
+		Effort:              f.Effort,
+		UtilityModelID:      f.UtilityModelID,
+		UtilityEffort:       f.UtilityEffort,
+		ReflectionModelID:   f.ReflectionModelID,
+		ReflectionEffort:    f.ReflectionEffort,
 		Image:               f.Image,
 		Network:             f.Network,
 		AllowedDomains:      domainsJSON(f.AllowedDomains),

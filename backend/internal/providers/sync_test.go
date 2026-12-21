@@ -323,4 +323,54 @@ func TestCatalogStoreKeepsTheNewestCatalog(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, stored.FetchedAt, row.FetchedAt)
 	assert.WithinDuration(t, time.Now(), time.Unix(row.FetchedAt, 0), time.Minute)
+
+	// A catalog an older version stored has no effort levels, so it never replaces one that has them
+	old := `{"fetchedAt": 4102444800, "models": [{"kind": "anthropic", "model": "claude-old", "label": "Claude Old"}], "families": {}}`
+	err = s.queries.SaveModelCatalog(ctx, providersdb.SaveModelCatalogParams{Source: catalogSource, Data: old, FetchedAt: 4102444800})
+	require.NoError(t, err)
+	require.NoError(t, s.catalog.load(ctx))
+	assert.Equal(t, stored.FetchedAt, llm.CurrentCatalog().FetchedAt)
+}
+
+func TestResolvedModelsOnlySendTheEffortLevelsTheyAccept(t *testing.T) {
+	ctx := context.Background()
+	s, _, wid := newTestService(t)
+	restore := llm.SwapCatalog(&llm.ModelCatalog{FetchedAt: 100, Models: []llm.CatalogEntry{claude("claude-a", 1_000_000)}, FamilyEfforts: map[string][]string{"glm9": {"low", "high", "max"}}})
+	t.Cleanup(restore)
+
+	// The server records the level of every chat request
+	var efforts []string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/v1/models" {
+			_, _ = w.Write([]byte(`{"data": []}`))
+			return
+		}
+		var body struct {
+			ReasoningEffort string `json:"reasoning_effort"`
+		}
+		_ = json.NewDecoder(r.Body).Decode(&body)
+		efforts = append(efforts, body.ReasoningEffort)
+		w.Header().Set("Content-Type", "text/event-stream")
+		_, _ = w.Write([]byte("data: {\"id\":\"c1\",\"object\":\"chat.completion.chunk\",\"model\":\"org/GLM-9\",\"choices\":[{\"index\":0,\"delta\":{\"content\":\"ok\"},\"finish_reason\":\"stop\"}]}\n\ndata: [DONE]\n\n"))
+	}))
+	t.Cleanup(srv.Close)
+	pid, err := s.CreateProvider(ctx, wid, "Hetzner", llm.KindOpenAI, srv.URL+"/v1", APIChatCompletions, "", nil)
+	require.NoError(t, err)
+
+	call := func(caps llm.Caps, effort llm.Effort) {
+		id, err := s.CreateModel(ctx, wid, pid, "org/GLM-9", "", llm.Price{}, caps)
+		require.NoError(t, err)
+		p, _, err := s.Resolve(ctx, wid, id)
+		require.NoError(t, err)
+		_, err = p.Stream(ctx, llm.Request{Model: "org/GLM-9", Messages: []llm.Message{{Role: llm.RoleUser, Parts: []llm.Part{llm.TextPart("Hi")}}}, Effort: effort}, nil)
+		require.NoError(t, err)
+		_, err = s.queries.DeleteModel(ctx, providersdb.DeleteModelParams{WorkspaceID: wid, ID: id})
+		require.NoError(t, err)
+	}
+
+	// A level the model's family accepts is sent, while one it doesn't or one for a model the admin marked as not reasoning leaves the provider's default
+	call(llm.Caps{Tools: true, Reasoning: true}, "high")
+	call(llm.Caps{Tools: true, Reasoning: true}, "medium")
+	call(llm.Caps{Tools: true}, "high")
+	assert.Equal(t, []string{"high", "", ""}, efforts)
 }

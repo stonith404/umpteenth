@@ -101,9 +101,16 @@ type JobConfig struct {
 	// SideEffects lists what the job changes outside the sandbox, which a shadow run must never repeat
 	SideEffects []string
 	// ModelID is the job's model or the workspace default, empty when none is configured
-	ModelID   string
-	BaseImage string
-	Network   sandbox.NetworkPolicy
+	ModelID string
+	// Effort is the reasoning effort level of the model, empty for the provider's default
+	Effort llm.Effort
+	// UtilityModelID verifies results and answers ump llm, and ReflectionModelID learns from runs, each resolved like ModelID with the job's agent model as their last fallback
+	UtilityModelID    string
+	UtilityEffort     llm.Effort
+	ReflectionModelID string
+	ReflectionEffort  llm.Effort
+	BaseImage         string
+	Network           sandbox.NetworkPolicy
 	// AllowedDomains are what an allow-list job may reach, and AllowPrivateNetwork lets a job reach private ranges such as the LAN
 	AllowedDomains      []string
 	AllowPrivateNetwork bool

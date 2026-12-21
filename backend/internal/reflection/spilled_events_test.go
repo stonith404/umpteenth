@@ -56,7 +56,7 @@ func TestReflectionSeesLargeToolResultsTheRecorderMovedToStorage(t *testing.T) {
 	// Reflection runs on the recorded events
 	provider := fake.New()
 	provider.Enqueue(submit(t, map[string]any{"summary": "Nothing to change", "usedLearnings": []string{}, "ops": []any{}}))
-	m := newModule(db, pb, provider, runner.JobConfig{Instruction: "Summarize the top stories", BaseImage: "sandbox:latest", ModelID: "m1"})
+	m := newModule(db, pb, provider, runner.JobConfig{Instruction: "Summarize the top stories", BaseImage: "sandbox:latest", ModelID: "m1", ReflectionModelID: "m1"})
 	reflectOn(t, m, wid, runID)
 
 	// The model saw the page and that the call failed

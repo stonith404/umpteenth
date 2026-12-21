@@ -6,6 +6,7 @@ import (
 	"context"
 	"testing"
 
+	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	"github.com/stonith404/umpteenth/backend/internal/apperror"
@@ -21,14 +22,17 @@ func TestDeletedModelsLeaveTheDefaultModels(t *testing.T) {
 	for _, id := range []string{"m-kept", "m-gone"} {
 		testutil.Exec(t, db, `INSERT INTO models (id, workspace_id, provider_id, model, created_at) VALUES ($1, $2, 'p1', $1, $3)`, id, wid, database.Now())
 	}
-	testutil.Exec(t, db, `INSERT INTO settings (workspace_id, key, value) VALUES ($1, 'agentModelId', '"m-kept"'), ($1, 'reflectionModelId', '"m-gone"'), ($1, 'defaultImage', '"img"')`, wid)
+	testutil.Exec(t, db, `INSERT INTO settings (workspace_id, key, value) VALUES ($1, 'agentModelId', '"m-kept"'), ($1, 'agentEffort', '"high"'), ($1, 'utilityModelId', 'null'), ($1, 'utilityEffort', '"low"'), ($1, 'reflectionModelId', '"m-gone"'), ($1, 'reflectionEffort', '"max"'), ($1, 'defaultImage', '"img"')`, wid)
+	jobID := testutil.SeedJob(t, db, wid, "skip")
+	testutil.Exec(t, db, `UPDATE jobs SET model_id = 'm-kept', effort = 'high', utility_model_id = 'm-gone', utility_effort = 'max', reflection_effort = 'low' WHERE id = $1`, jobID)
 
 	q := providersdb.New(db)
+	require.NoError(t, q.ClearJobEffortsOfModels(context.Background(), providersdb.ClearJobEffortsOfModelsParams{WorkspaceID: wid, ModelID: new("m-gone")}))
 	_, err := q.DeleteModel(context.Background(), providersdb.DeleteModelParams{WorkspaceID: wid, ID: "m-gone"})
 	require.NoError(t, err)
 	require.NoError(t, q.ClearMissingModelSettings(context.Background(), wid))
 
-	// Only the setting that pointed at the deleted model is gone
+	// Only the setting that pointed at the deleted model is gone, together with the effort level picked for it, while the utility role's level for the inherited agent model stays
 	var keys []string
 	rows, err := db.QueryContext(context.Background(), `SELECT key FROM settings WHERE workspace_id = $1 ORDER BY key`, wid)
 	require.NoError(t, err)
@@ -39,7 +43,15 @@ func TestDeletedModelsLeaveTheDefaultModels(t *testing.T) {
 		keys = append(keys, k)
 	}
 	require.NoError(t, rows.Err())
-	require.Equal(t, []string{"agentModelId", "defaultImage"}, keys)
+	require.Equal(t, []string{"agentEffort", "agentModelId", "defaultImage", "utilityEffort"}, keys)
+
+	// The job loses the level it picked for the deleted model, which would otherwise apply to the model it falls back to
+	var effort, utilityEffort, reflectionEffort *string
+	err = db.QueryRowContext(context.Background(), `SELECT effort, utility_effort, reflection_effort FROM jobs WHERE id = $1`, jobID).Scan(&effort, &utilityEffort, &reflectionEffort)
+	require.NoError(t, err)
+	assert.Equal(t, "high", *effort)
+	assert.Nil(t, utilityEffort)
+	assert.Equal(t, "low", *reflectionEffort)
 }
 
 // allowAllEgress is an egress guard that lets every URL through

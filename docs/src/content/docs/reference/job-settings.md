@@ -14,7 +14,17 @@ A saved change applies from the next run on.
 | **Name** | From the **New job** page | The job's name in lists and on run pages, up to 200 characters |
 | **Instruction** | From the **New job** page | The text the agent follows on every run, up to 20,000 characters |
 | **Rebuild the spec** | On | Appears once you change the instruction. On compiles the spec again from the new instruction when you save, and Off keeps the spec as it is. |
-| **Model** | **Workspace default**, which follows the **Agent** default model | The model that drives the agent for this job, from the enabled models ([Managing jobs](../../guides/jobs/#the-model)) |
+
+## Models
+
+Each role picks a model from the enabled models, with its reasoning effort in the picker attached on the right ([Managing jobs](../../guides/jobs/#the-models)).
+
+| Field | Default | Effect |
+|---|---|---|
+| **Agent** | **Workspace default**, which follows the **Agent** default model | The model that drives the agent for this job |
+| **Utility** | **Workspace default**, which follows the **Utility** default model, or **Same as the agent model** when that is unset | The model that checks the results of scripted runs, answers `ump llm` and compiles a changed instruction |
+| **Reflection** | **Workspace default**, which follows the **Reflection** default model, or **Same as the agent model** when that is unset | The model that turns the job's runs into playbook updates |
+| Reasoning effort | The workspace's level for the role on the workspace's model, **Provider default** on a model of the job's own | The amount the model thinks before it answers, from the levels it accepts, shown only for reasoning models ([Reasoning effort](../../guides/models/#reasoning-effort)) |
 
 ## Spec
 

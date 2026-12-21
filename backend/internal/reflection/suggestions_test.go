@@ -25,7 +25,7 @@ import (
 
 // suggestingJob is a job whose runs had 1024 MB of memory and a GitHub token
 var suggestingJob = runner.JobConfig{
-	Instruction: "Push the release notes", BaseImage: "sandbox:latest", ModelID: "m1",
+	Instruction: "Push the release notes", BaseImage: "sandbox:latest", ModelID: "m1", ReflectionModelID: "m1",
 	Env:    map[string]string{"GITHUB_TOKEN": "ghp-secret-value-123"},
 	Limits: runner.Limits{TimeoutSeconds: 600, MaxTurns: 40, CPUs: 2, MemoryMB: 1024},
 }

@@ -16,6 +16,7 @@ import (
 	"github.com/stonith404/umpteenth/backend/internal/apperror"
 	"github.com/stonith404/umpteenth/backend/internal/database"
 	"github.com/stonith404/umpteenth/backend/internal/jobs/jobsdb"
+	"github.com/stonith404/umpteenth/backend/internal/llm"
 	"github.com/stonith404/umpteenth/backend/internal/playbook"
 	"github.com/stonith404/umpteenth/backend/internal/runner"
 	"github.com/stonith404/umpteenth/backend/internal/runs"
@@ -240,13 +241,15 @@ func (m *Module) LoadForRun(ctx context.Context, workspaceID, jobID string, play
 		cfg.BaseImage = *job.Image
 	}
 
-	// The job's model wins over the workspace default, unless an admin disabled it or its provider stopped listing it
-	switch {
-	case deref(job.ModelID) != "" && m.modelAvailable(ctx, workspaceID, *job.ModelID):
-		cfg.ModelID = *job.ModelID
-	case ws.AgentModelID != nil:
-		cfg.ModelID = *ws.AgentModelID
-	}
+	// Each role runs on the job's own model or the workspace default for it
+	agent, utility, reflection := m.roleModels(ctx, workspaceID, ws, jobFields{
+		ModelID: job.ModelID, Effort: job.Effort,
+		UtilityModelID: job.UtilityModelID, UtilityEffort: job.UtilityEffort,
+		ReflectionModelID: job.ReflectionModelID, ReflectionEffort: job.ReflectionEffort,
+	})
+	cfg.ModelID, cfg.Effort = agent.ID, agent.Effort
+	cfg.UtilityModelID, cfg.UtilityEffort = utility.ID, utility.Effort
+	cfg.ReflectionModelID, cfg.ReflectionEffort = reflection.ID, reflection.Effort
 
 	// The playbook version is fixed when the run is created, so a run never sees a half-applied change
 	content, err := m.deps.Playbooks.Content(ctx, job.ID, playbookVersion)
@@ -336,8 +339,14 @@ type jobFields struct {
 	Instruction string  `json:"instruction" minLength:"1" maxLength:"20000" doc:"What the agent does, which it reads on every run"`
 	Spec        *Spec   `json:"spec,omitempty" doc:"The spec compiled from the instruction"`
 	ModelID     *string `json:"modelId,omitempty" doc:"Model that drives the agent, the workspace's agent model when omitted"`
-	Image       *string `json:"image,omitempty" maxLength:"500" doc:"Base image of the sandbox, the workspace's default image when omitted"`
-	Network     string  `json:"network,omitempty" enum:"none,internet,allowlist,unrestricted" doc:"What the sandbox may reach, internet when omitted; allowlist limits it to allowedDomains"`
+	Effort      *string `json:"effort,omitempty" maxLength:"32" doc:"Reasoning effort level of the agent model, sent only when the model accepts it; when omitted, the workspace's agent effort if the job uses the agent model, otherwise the provider's default"`
+	// UtilityModelID and ReflectionModelID override the workspace's utility and reflection models for this job, and their effort levels work like effort
+	UtilityModelID    *string `json:"utilityModelId,omitempty" doc:"Model that verifies the job's results and answers ump llm, the workspace's utility model when omitted"`
+	UtilityEffort     *string `json:"utilityEffort,omitempty" maxLength:"32" doc:"Reasoning effort level of the utility model"`
+	ReflectionModelID *string `json:"reflectionModelId,omitempty" doc:"Model that turns the job's runs into playbook updates, the workspace's reflection model when omitted"`
+	ReflectionEffort  *string `json:"reflectionEffort,omitempty" maxLength:"32" doc:"Reasoning effort level of the reflection model"`
+	Image             *string `json:"image,omitempty" maxLength:"500" doc:"Base image of the sandbox, the workspace's default image when omitted"`
+	Network           string  `json:"network,omitempty" enum:"none,internet,allowlist,unrestricted" doc:"What the sandbox may reach, internet when omitted; allowlist limits it to allowedDomains"`
 	// AllowedDomains are what an allowlist job may reach, e.g. api.github.com or *.example.com
 	AllowedDomains []string `json:"allowedDomains,omitempty" maxItems:"100"`
 	// AllowPrivateNetwork lets an internet or allowlist job reach private ranges such as the LAN, which are blocked otherwise
@@ -361,6 +370,11 @@ type jobPatch struct {
 	Spec                *Spec            `json:"spec,omitempty"`
 	RebuildSpec         *bool            `json:"rebuildSpec,omitempty" doc:"Whether a changed instruction compiles the goal, success criteria, inputs, outputs, services and side effects again, true when omitted"`
 	ModelID             *string          `json:"modelId,omitempty"`
+	Effort              *string          `json:"effort,omitempty" maxLength:"32"`
+	UtilityModelID      *string          `json:"utilityModelId,omitempty"`
+	UtilityEffort       *string          `json:"utilityEffort,omitempty" maxLength:"32"`
+	ReflectionModelID   *string          `json:"reflectionModelId,omitempty"`
+	ReflectionEffort    *string          `json:"reflectionEffort,omitempty" maxLength:"32"`
 	Image               *string          `json:"image,omitempty" maxLength:"500"`
 	Network             *string          `json:"network,omitempty" enum:"none,internet,allowlist,unrestricted"`
 	AllowedDomains      *[]string        `json:"allowedDomains,omitempty" maxItems:"100"`
@@ -387,6 +401,11 @@ func fieldsOf(j jobsdb.Job) (jobFields, error) {
 		Instruction:         d.Instruction,
 		Spec:                &d.Spec,
 		ModelID:             d.ModelID,
+		Effort:              d.Effort,
+		UtilityModelID:      d.UtilityModelID,
+		UtilityEffort:       d.UtilityEffort,
+		ReflectionModelID:   d.ReflectionModelID,
+		ReflectionEffort:    d.ReflectionEffort,
 		Image:               d.Image,
 		Network:             d.Network,
 		AllowedDomains:      d.AllowedDomains,
@@ -436,9 +455,19 @@ func (p jobPatch) apply(f *jobFields) {
 		f.Paused = *p.Paused
 	}
 
+	// A level was picked for its model, so a changed model drops it unless the same patch sets one
+	for _, role := range []struct{ id, picked, effort **string }{
+		{&f.ModelID, &p.ModelID, &f.Effort}, {&f.UtilityModelID, &p.UtilityModelID, &f.UtilityEffort}, {&f.ReflectionModelID, &p.ReflectionModelID, &f.ReflectionEffort},
+	} {
+		if *role.picked != nil && **role.picked != deref(*role.id) {
+			*role.effort = nil
+		}
+	}
+
 	// Optional fields are replaced as given, so an empty string reaches normalize and clears them
 	for _, opt := range []struct{ dst, src **string }{
-		{&f.ModelID, &p.ModelID}, {&f.Image, &p.Image}, {&f.Cron, &p.Cron}, {&f.Timezone, &p.Timezone},
+		{&f.ModelID, &p.ModelID}, {&f.Effort, &p.Effort}, {&f.UtilityModelID, &p.UtilityModelID}, {&f.UtilityEffort, &p.UtilityEffort},
+		{&f.ReflectionModelID, &p.ReflectionModelID}, {&f.ReflectionEffort, &p.ReflectionEffort}, {&f.Image, &p.Image}, {&f.Cron, &p.Cron}, {&f.Timezone, &p.Timezone},
 	} {
 		if *opt.src != nil {
 			*opt.dst = *opt.src
@@ -480,8 +509,10 @@ func (f *jobFields) normalize() error {
 	if f.Cron != nil && strings.TrimSpace(*f.Cron) == "" {
 		f.Cron = nil
 	}
-	if f.ModelID != nil && *f.ModelID == "" {
-		f.ModelID = nil
+	for _, opt := range []**string{&f.ModelID, &f.Effort, &f.UtilityModelID, &f.UtilityEffort, &f.ReflectionModelID, &f.ReflectionEffort} {
+		if *opt != nil && **opt == "" {
+			*opt = nil
+		}
 	}
 	if f.Image != nil && strings.TrimSpace(*f.Image) == "" {
 		f.Image = nil
@@ -532,6 +563,40 @@ func checkFieldNames(s *Spec) error {
 	return nil
 }
 
+// roleModel is the model a role runs on and its reasoning effort level
+type roleModel struct {
+	ID     string
+	Effort llm.Effort
+}
+
+// inherit resolves a role from its own pick and the model it inherits without one
+// A level is picked for one model, so a level set with a model goes only with it, while a level set without one applies to the inherited model
+func inherit(id, effort *string, inherited roleModel) roleModel {
+	if deref(id) != "" {
+		return roleModel{ID: *id, Effort: llm.Effort(deref(effort))}
+	}
+	if deref(effort) != "" {
+		inherited.Effort = llm.Effort(*effort)
+	}
+	return inherited
+}
+
+// roleModels resolves the agent, utility and reflection models of a job, where the job's own pick wins over the workspace default for the role
+// Utility and reflection run on the job's agent model when neither the job nor the workspace picks a model for them
+func (m *Module) roleModels(ctx context.Context, wid string, ws settings.WorkspaceSettings, f jobFields) (agent, utility, reflection roleModel) {
+	own := func(id, effort *string, inherited roleModel) roleModel {
+		// A model an admin disabled or its provider stopped listing falls back to the default, and the level picked for it goes with it
+		if deref(id) != "" && !m.modelAvailable(ctx, wid, *id) {
+			return inherited
+		}
+		return inherit(id, effort, inherited)
+	}
+	agent = own(f.ModelID, f.Effort, inherit(ws.AgentModelID, ws.AgentEffort, roleModel{}))
+	utility = own(f.UtilityModelID, f.UtilityEffort, inherit(ws.UtilityModelID, ws.UtilityEffort, agent))
+	reflection = own(f.ReflectionModelID, f.ReflectionEffort, inherit(ws.ReflectionModelID, ws.ReflectionEffort, agent))
+	return agent, utility, reflection
+}
+
 // modelAvailable reports whether a job's model can still be picked, counting a failed check as available so the run reports the real error
 func (m *Module) modelAvailable(ctx context.Context, workspaceID, modelID string) bool {
 	if m.deps.Models == nil {
@@ -541,8 +606,13 @@ func (m *Module) modelAvailable(ctx context.Context, workspaceID, modelID string
 	return err != nil || ok
 }
 
+// models maps each model field of the job to its value, keyed by the field's API name
+func (f *jobFields) models() map[string]*string {
+	return map[string]*string{"modelId": f.ModelID, "utilityModelId": f.UtilityModelID, "reflectionModelId": f.ReflectionModelID}
+}
+
 // checkModel rejects a job model that is not an enabled model of the workspace, which would fail every run
-func (m *Module) checkModel(ctx context.Context, workspaceID string, modelID *string) error {
+func (m *Module) checkModel(ctx context.Context, workspaceID, field string, modelID *string) error {
 	if modelID == nil || m.deps.Models == nil {
 		return nil
 	}
@@ -551,7 +621,7 @@ func (m *Module) checkModel(ctx context.Context, workspaceID string, modelID *st
 		return err
 	}
 	if !ok {
-		return apperror.InvalidField("modelId", "not_found", "is not an enabled model of this workspace")
+		return apperror.InvalidField(field, "not_found", "is not an enabled model of this workspace")
 	}
 	return nil
 }
@@ -604,9 +674,11 @@ func (m *Module) createJob(ctx context.Context, workspaceID string, userID *stri
 	if err != nil {
 		return jobsdb.Job{}, err
 	}
-	err = m.checkModel(ctx, workspaceID, f.ModelID)
-	if err != nil {
-		return jobsdb.Job{}, err
+	for field, id := range f.models() {
+		err = m.checkModel(ctx, workspaceID, field, id)
+		if err != nil {
+			return jobsdb.Job{}, err
+		}
 	}
 	err = m.checkNetwork(ctx, f.Network)
 	if err != nil {
@@ -626,6 +698,11 @@ func (m *Module) createJob(ctx context.Context, workspaceID string, userID *stri
 		Instruction:         f.Instruction,
 		Spec:                string(spec),
 		ModelID:             f.ModelID,
+		Effort:              f.Effort,
+		UtilityModelID:      f.UtilityModelID,
+		UtilityEffort:       f.UtilityEffort,
+		ReflectionModelID:   f.ReflectionModelID,
+		ReflectionEffort:    f.ReflectionEffort,
 		Image:               f.Image,
 		Network:             f.Network,
 		AllowedDomains:      domainsJSON(f.AllowedDomains),
