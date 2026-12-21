@@ -210,7 +210,7 @@ func TestJobStatsCountEveryRunOfTheRangeBeyondTheChart(t *testing.T) {
 }
 
 func TestPeriodsAreWholeBucketsEndingWithTheCurrentOne(t *testing.T) {
-	now := time.Date(2026, 9, 27, 13, 45, 12, 0, time.UTC).UnixMilli()
+	now := time.Date(2026, 9, 27, 13, 45, 12, 0, time.UTC)
 	at := func(day, hour, minute, second int) int64 {
 		return time.Date(2026, 9, day, hour, minute, second, 0, time.UTC).UnixMilli()
 	}
@@ -240,13 +240,65 @@ func TestPeriodsAreWholeBucketsEndingWithTheCurrentOne(t *testing.T) {
 	}
 }
 
+func TestPeriodsFollowTheViewersClock(t *testing.T) {
+	la, err := time.LoadLocation("America/Los_Angeles")
+	require.NoError(t, err)
+	kolkata, err := time.LoadLocation("Asia/Kolkata")
+	require.NoError(t, err)
+
+	// The week holds the night the clocks go back, so its days start at local midnight and one of them lasts 25 hours
+	now := time.Date(2026, 11, 3, 10, 0, 0, 0, la)
+	week := periodOf("7d", now)
+	require.Len(t, week.starts, 7)
+	for i, start := range week.starts {
+		require.Equal(t, time.Date(2026, 10, 28+i, 0, 0, 0, 0, la).UnixMilli(), start)
+	}
+	require.Equal(t, time.Date(2026, 11, 4, 0, 0, 0, 0, la).UnixMilli(), week.to)
+	require.Equal(t, 7*dayMs+hourMs, week.to-week.from)
+	require.Equal(t, time.Date(2026, 10, 21, 0, 0, 0, 0, la).UnixMilli(), week.previousFrom)
+
+	// Hours start on the local clock's whole hours, which are half past in UTC in a zone that is five and a half hours ahead
+	day := periodOf("24h", time.Date(2026, 9, 27, 13, 45, 12, 0, kolkata))
+	require.Equal(t, time.Date(2026, 9, 26, 14, 0, 0, 0, kolkata).UnixMilli(), day.from)
+	require.Equal(t, time.Date(2026, 9, 27, 14, 0, 0, 0, kolkata).UnixMilli(), day.to)
+	require.Equal(t, time.Date(2026, 9, 27, 13, 0, 0, 0, kolkata).UnixMilli(), day.starts[23])
+}
+
+// A run late in the evening belongs to that evening's day in the viewer's zone, even though it is already the next day in UTC
+func TestOverviewBucketsRunsByTheViewersDay(t *testing.T) {
+	db := testutil.NewDatabaseForTest(t)
+	wid := testutil.SeedWorkspace(t, db)
+	job := testutil.SeedJob(t, db, wid, "skip")
+	m := New(Dependencies{DB: db})
+	la, err := time.LoadLocation("America/Los_Angeles")
+	require.NoError(t, err)
+	at := func(day, hour int) int64 {
+		return time.Date(2026, 11, day, hour, 30, 0, 0, la).UnixMilli()
+	}
+	seedRun(t, db, wid, job, 1, "succeeded", at(1, 23), nil, 10)
+	seedRun(t, db, wid, job, 2, "succeeded", at(2, 8), nil, 20)
+	seedRun(t, db, wid, job, 3, "failed", at(2, 21), nil, 30)
+
+	out, err := m.overviewAt(t.Context(), wid, "7d", time.Date(2026, 11, 3, 10, 0, 0, 0, la))
+	require.NoError(t, err)
+	require.Equal(t, time.Date(2026, 11, 1, 0, 0, 0, 0, la).UnixMilli(), out.PerDay[4].Day)
+	require.Equal(t, int64(1), out.PerDay[4].Succeeded)
+	require.Equal(t, time.Date(2026, 11, 2, 0, 0, 0, 0, la).UnixMilli(), out.PerDay[5].Day)
+	require.Equal(t, int64(1), out.PerDay[5].Succeeded)
+	require.Equal(t, int64(1), out.PerDay[5].Failed)
+	require.Equal(t, []JobCost{
+		{Day: out.PerDay[4].Day, JobID: job, JobName: out.CostByJob[0].JobName, Cost: 10 + 5, Tokens: 30 + 50},
+		{Day: out.PerDay[5].Day, JobID: job, JobName: out.CostByJob[0].JobName, Cost: 20 + 30 + 2*5, Tokens: 3*(20+30) + 2*50},
+	}, out.CostByJob)
+}
+
 func TestOverviewChartsAddUpToTheKPIs(t *testing.T) {
 	db := testutil.NewDatabaseForTest(t)
 	wid := testutil.SeedWorkspace(t, db)
 	first := testutil.SeedJob(t, db, wid, "skip")
 	second := testutil.SeedJob(t, db, wid, "skip")
 	m := New(Dependencies{DB: db})
-	now := time.Date(2026, 9, 27, 13, 45, 12, 0, time.UTC).UnixMilli()
+	now := time.Date(2026, 9, 27, 13, 45, 12, 0, time.UTC)
 	at := func(day, hour, minute int) int64 {
 		return time.Date(2026, 9, day, hour, minute, 0, 0, time.UTC).UnixMilli()
 	}
@@ -322,14 +374,14 @@ func TestOverviewChartsAddUpToTheKPIs(t *testing.T) {
 func TestOverviewTellsAWorkspaceWithOnlyOlderRunsFromAFreshOne(t *testing.T) {
 	db := testutil.NewDatabaseForTest(t)
 	m := New(Dependencies{DB: db})
-	now := time.Date(2026, 9, 27, 13, 45, 12, 0, time.UTC).UnixMilli()
+	now := time.Date(2026, 9, 27, 13, 45, 12, 0, time.UTC)
 
 	// A weekly job that succeeded three times, the last time 16 days ago, and never failed
 	used := testutil.SeedWorkspace(t, db)
 	job := testutil.SeedJob(t, db, used, "skip")
 	for i, daysAgo := range []int64{30, 23, 16} {
 		ms := int64(60_000)
-		seedRun(t, db, used, job, int64(i+1), "succeeded", now-daysAgo*dayMs, &ms, 100)
+		seedRun(t, db, used, job, int64(i+1), "succeeded", now.UnixMilli()-daysAgo*dayMs, &ms, 100)
 	}
 
 	// The week and the one before it hold none of those runs, and nothing else in the overview hints at them

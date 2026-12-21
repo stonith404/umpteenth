@@ -11,6 +11,7 @@ import (
 
 	"github.com/danielgtaylor/huma/v2"
 
+	"github.com/stonith404/umpteenth/backend/internal/apperror"
 	"github.com/stonith404/umpteenth/backend/internal/database"
 	"github.com/stonith404/umpteenth/backend/internal/httpserver"
 	"github.com/stonith404/umpteenth/backend/internal/principal"
@@ -40,11 +41,15 @@ func (m *Module) RegisterRoutes(api huma.API, auth huma.Middlewares) {
 	httpserver.Register(api, httpserver.Operation("get-job-stats", http.MethodGet, "/api/jobs/{id}/stats", "Stats"), auth, m.jobStats)
 }
 
-// Widths of the overview's chart buckets
+// Widths of the overview's chart buckets, where a day is nominal since a local day that switches daylight saving time is shorter or longer
 const (
 	hourMs = int64(time.Hour / time.Millisecond)
 	dayMs  = int64(24 * time.Hour / time.Millisecond)
 )
+
+// slotMs is the width the database groups runs in before they are summed into buckets
+// Daylight saving time shifts clocks by whole quarter hours, so every bucket of a period spans whole slots counted from its start
+const slotMs = int64(15 * time.Minute / time.Millisecond)
 
 // parseRange returns the length of a job stats range, which counts back from the present
 func parseRange(r string) time.Duration {
@@ -73,9 +78,9 @@ type Totals struct {
 	LearningTokens int64   `json:"learningTokens" doc:"Input and output tokens of reflection and verification, like learningCost"`
 }
 
-// DayBucket counts the runs of one chart bucket by status, a UTC day or, for the 24h range, an hour
+// DayBucket counts the runs of one chart bucket by status, a day in the viewer's time zone or, for the 24h range, an hour
 type DayBucket struct {
-	Day       int64 `json:"day" doc:"Start of the bucket in unix milliseconds, a UTC day or, for the 24h range, an hour"`
+	Day       int64 `json:"day" doc:"Start of the bucket in unix milliseconds, a day in the requested time zone or, for the 24h range, an hour"`
 	Succeeded int64 `json:"succeeded"`
 	Failed    int64 `json:"failed"`
 	Cancelled int64 `json:"cancelled"`
@@ -124,15 +129,16 @@ type CheaperJob struct {
 }
 
 type overviewInput struct {
-	Range string `query:"range" enum:"24h,7d,30d,90d" default:"7d"`
+	Range    string `query:"range" enum:"24h,7d,30d,90d" default:"7d"`
+	Timezone string `query:"timezone" default:"UTC" doc:"IANA time zone whose days and hours the buckets and the period follow, such as Europe/Zurich"`
 }
 
 // overviewOutputBody is the dashboard overview of one range
 type overviewOutputBody struct {
 	Range string `json:"range"`
 	// Bucket and BucketMs tell the dashboard how to title and label its charts
-	Bucket   string `json:"bucket" enum:"hour,day" doc:"Width of the perDay and costByJob buckets: an hour for the 24h range and a UTC day for the others"`
-	BucketMs int64  `json:"bucketMs" doc:"Width of one bucket in milliseconds"`
+	Bucket   string `json:"bucket" enum:"hour,day" doc:"Width of the perDay and costByJob buckets: an hour for the 24h range and a day in the requested time zone for the others"`
+	BucketMs int64  `json:"bucketMs" doc:"Width of one bucket in milliseconds, though a day that switches daylight saving time is shorter or longer"`
 	From     int64  `json:"from" doc:"Start of the period that current, perDay and costByJob cover, the start of its first bucket, in unix milliseconds"`
 	To       int64  `json:"to" doc:"End of the period, exclusive: the end of the bucket that holds the present, in unix milliseconds"`
 	Current  Totals `json:"current"`
@@ -157,40 +163,73 @@ type overviewOutput struct {
 type period struct {
 	// from and to bound the runs of the period, and to is the end of the current bucket
 	from, to int64
+	// starts holds the start of every bucket, oldest first
+	starts   []int64
 	bucket   string
 	bucketMs int64
 	// previousFrom and previousTo bound the period the KPI deltas compare with, which is as long as the part of the current period that has passed
 	previousFrom, previousTo int64
 }
 
-// periodOf returns the period of a range at now: the last 24 hours in whole hours, and the other ranges in whole UTC days including today
+// periodOf returns the period of a range at now: the last 24 hours in whole hours, and the other ranges in whole days including today, both on the clock of now's location
 // The KPIs and the charts share it, so the chart buckets always add up to the KPIs
-func periodOf(r string, now int64) period {
-	bucket, width, count := "day", dayMs, int64(7)
+func periodOf(r string, now time.Time) period {
+	p := period{bucket: "day", bucketMs: dayMs}
+	count := 7
 	switch r {
 	case "24h":
-		bucket, width, count = "hour", hourMs, 24
+		p.bucket, p.bucketMs, count = "hour", hourMs, 24
 	case "30d":
 		count = 30
 	case "90d":
 		count = 90
 	}
-	current := now / width * width
-	from := current - (count-1)*width
-	span := count * width
-	return period{from: from, to: current + width, bucket: bucket, bucketMs: width, previousFrom: from - span, previousTo: now - span}
+
+	// Bucket i counts from the one holding the present, which is bucket 0
+	// Days start at local midnight, while hours step from the start of the current local hour, since an hour that repeats when the clocks go back has no single local start
+	y, m, d := now.Date()
+	hour := now.Add(-time.Duration(now.Minute())*time.Minute - time.Duration(now.Second())*time.Second - time.Duration(now.Nanosecond()))
+	start := func(i int) int64 {
+		if p.bucket == "hour" {
+			return hour.Add(time.Duration(i) * time.Hour).UnixMilli()
+		}
+		return time.Date(y, m, d+i, 0, 0, 0, 0, now.Location()).UnixMilli()
+	}
+	for i := 1 - count; i <= 0; i++ {
+		p.starts = append(p.starts, start(i))
+	}
+	p.from, p.to = p.starts[0], start(1)
+
+	// The previous period starts as many buckets earlier and is cut off as far into it as now is into the current one
+	p.previousFrom = start(1 - 2*count)
+	p.previousTo = p.previousFrom + now.UnixMilli() - p.from
+	return p
+}
+
+// bucketOf returns the start of the bucket that holds a moment of the period
+func (p period) bucketOf(ms int64) int64 {
+	i, found := slices.BinarySearch(p.starts, ms)
+	if !found {
+		i--
+	}
+	return p.starts[i]
 }
 
 func (m *Module) overview(ctx context.Context, in *overviewInput) (*overviewOutput, error) {
-	body, err := m.overviewAt(ctx, principal.WorkspaceID(ctx), in.Range, time.Now().UnixMilli())
+	// Local would depend on the replica's clock settings, so only real IANA names are accepted
+	loc, err := time.LoadLocation(in.Timezone)
+	if err != nil || in.Timezone == "Local" {
+		return nil, apperror.InvalidField("timezone", "invalid", "is not a known IANA timezone")
+	}
+	body, err := m.overviewAt(ctx, principal.WorkspaceID(ctx), in.Range, time.Now().In(loc))
 	if err != nil {
 		return nil, err
 	}
 	return &overviewOutput{Body: body}, nil
 }
 
-// overviewAt builds the overview of a range as it looks at now
-func (m *Module) overviewAt(ctx context.Context, wid, r string, now int64) (overviewOutputBody, error) {
+// overviewAt builds the overview of a range as it looks at now, in now's time zone
+func (m *Module) overviewAt(ctx context.Context, wid, r string, now time.Time) (overviewOutputBody, error) {
 	p := periodOf(r, now)
 	out := overviewOutputBody{Range: r, Bucket: p.bucket, BucketMs: p.bucketMs, From: p.from, To: p.to}
 	var err error
@@ -218,7 +257,7 @@ func (m *Module) overviewAt(ctx context.Context, wid, r string, now int64) (over
 	if err != nil {
 		return out, err
 	}
-	out.GettingCheaper, out.GettingLeaner, err = m.gettingCheaper(ctx, wid, now-90*dayMs)
+	out.GettingCheaper, out.GettingLeaner, err = m.gettingCheaper(ctx, wid, now.UnixMilli()-90*dayMs)
 	if err != nil {
 		return out, err
 	}
@@ -271,10 +310,11 @@ func (m *Module) totals(ctx context.Context, wid string, from, to int64) (Totals
 
 // perBucket counts the period's runs by status in each of its buckets
 func (m *Module) perBucket(ctx context.Context, wid string, p period) ([]DayBucket, error) {
+	// The database sums slots, since local days and hours have no width it could divide by
 	rows, err := m.db.QueryContext(ctx,
-		`SELECT (queued_at / $2) * $2 AS day, status, COUNT(*), COALESCE(SUM(cost + reflection_cost + verify_cost), 0),
+		`SELECT (queued_at - $3) / $2 AS slot, status, COUNT(*), COALESCE(SUM(cost + reflection_cost + verify_cost), 0),
 		   COALESCE(SUM(tok_in + tok_out + reflection_tokens + verify_tokens), 0)
-		 FROM runs WHERE workspace_id = $1 AND queued_at >= $3 AND queued_at < $4 GROUP BY day, status ORDER BY day`, wid, p.bucketMs, p.from, p.to)
+		 FROM runs WHERE workspace_id = $1 AND queued_at >= $3 AND queued_at < $4 GROUP BY slot, status`, wid, slotMs, p.from, p.to)
 	if err != nil {
 		return nil, fmt.Errorf("failed to load runs per bucket: %w", err)
 	}
@@ -283,12 +323,13 @@ func (m *Module) perBucket(ctx context.Context, wid string, p period) ([]DayBuck
 	buckets := map[int64]*DayBucket{}
 	for rows.Next() {
 		var (
-			day, count, cost, tokens int64
-			status                   string
+			slot, count, cost, tokens int64
+			status                    string
 		)
-		if err := rows.Scan(&day, &status, &count, &cost, &tokens); err != nil {
+		if err := rows.Scan(&slot, &status, &count, &cost, &tokens); err != nil {
 			return nil, err
 		}
+		day := p.bucketOf(p.from + slot*slotMs)
 		b, ok := buckets[day]
 		if !ok {
 			b = &DayBucket{Day: day}
@@ -314,7 +355,7 @@ func (m *Module) perBucket(ctx context.Context, wid string, p period) ([]DayBuck
 
 	// Every bucket of the period is listed, so charts have no gaps
 	out := []DayBucket{}
-	for start := p.from; start < p.to; start += p.bucketMs {
+	for _, start := range p.starts {
 		if b, ok := buckets[start]; ok {
 			out = append(out, *b)
 		} else {
@@ -327,21 +368,39 @@ func (m *Module) perBucket(ctx context.Context, wid string, p period) ([]DayBuck
 // costByJob sums each job's cost and tokens in each bucket of the period, matching the buckets of perBucket
 func (m *Module) costByJob(ctx context.Context, wid string, p period) ([]JobCost, error) {
 	rows, err := m.db.QueryContext(ctx,
-		`SELECT (r.queued_at / $2) * $2 AS day, r.job_id, j.name, COALESCE(SUM(r.cost + r.reflection_cost + r.verify_cost), 0),
+		`SELECT (r.queued_at - $3) / $2 AS slot, r.job_id, j.name, COALESCE(SUM(r.cost + r.reflection_cost + r.verify_cost), 0),
 		   COALESCE(SUM(r.tok_in + r.tok_out + r.reflection_tokens + r.verify_tokens), 0)
 		 FROM runs r JOIN jobs j ON j.id = r.job_id
-		 WHERE r.workspace_id = $1 AND r.queued_at >= $3 AND r.queued_at < $4 GROUP BY day, r.job_id, j.name ORDER BY day`, wid, p.bucketMs, p.from, p.to)
+		 WHERE r.workspace_id = $1 AND r.queued_at >= $3 AND r.queued_at < $4 GROUP BY slot, r.job_id, j.name ORDER BY slot`, wid, slotMs, p.from, p.to)
 	if err != nil {
 		return nil, fmt.Errorf("failed to load cost by job: %w", err)
 	}
 	defer rows.Close()
+
+	// Slots come oldest first, so each job's bucket is appended in order the first time it shows up and summed into after
+	type key struct {
+		day   int64
+		jobID string
+	}
 	out := []JobCost{}
+	index := map[key]int{}
 	for rows.Next() {
-		var c JobCost
-		if err := rows.Scan(&c.Day, &c.JobID, &c.JobName, &c.Cost, &c.Tokens); err != nil {
+		var (
+			c                  JobCost
+			slot, cost, tokens int64
+		)
+		if err := rows.Scan(&slot, &c.JobID, &c.JobName, &cost, &tokens); err != nil {
 			return nil, err
 		}
-		out = append(out, c)
+		c.Day = p.bucketOf(p.from + slot*slotMs)
+		i, ok := index[key{c.Day, c.JobID}]
+		if !ok {
+			i = len(out)
+			index[key{c.Day, c.JobID}] = i
+			out = append(out, c)
+		}
+		out[i].Cost += cost
+		out[i].Tokens += tokens
 	}
 	return out, rows.Err()
 }

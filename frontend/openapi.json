@@ -770,7 +770,7 @@
 						"type": "integer"
 					},
 					"day": {
-						"description": "Start of the bucket in unix milliseconds, a UTC day or, for the 24h range, an hour",
+						"description": "Start of the bucket in unix milliseconds, a day in the requested time zone or, for the 24h range, an hour",
 						"format": "int64",
 						"type": "integer"
 					},
@@ -2249,12 +2249,12 @@
 				"additionalProperties": false,
 				"properties": {
 					"bucket": {
-						"description": "Width of the perDay and costByJob buckets: an hour for the 24h range and a UTC day for the others",
+						"description": "Width of the perDay and costByJob buckets: an hour for the 24h range and a day in the requested time zone for the others",
 						"enum": ["hour", "day"],
 						"type": "string"
 					},
 					"bucketMs": {
-						"description": "Width of one bucket in milliseconds",
+						"description": "Width of one bucket in milliseconds, though a day that switches daylight saving time is shorter or longer",
 						"format": "int64",
 						"type": "integer"
 					},
@@ -9512,6 +9512,17 @@
 						"schema": {
 							"default": "7d",
 							"enum": ["24h", "7d", "30d", "90d"],
+							"type": "string"
+						}
+					},
+					{
+						"description": "IANA time zone whose days and hours the buckets and the period follow, such as Europe/Zurich",
+						"explode": false,
+						"in": "query",
+						"name": "timezone",
+						"schema": {
+							"default": "UTC",
+							"description": "IANA time zone whose days and hours the buckets and the period follow, such as Europe/Zurich",
 							"type": "string"
 						}
 					}

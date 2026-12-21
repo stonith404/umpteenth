@@ -1855,7 +1855,7 @@ export interface components {
 			cost: number;
 			/**
 			 * Format: int64
-			 * @description Start of the bucket in unix milliseconds, a UTC day or, for the 24h range, an hour
+			 * @description Start of the bucket in unix milliseconds, a day in the requested time zone or, for the 24h range, an hour
 			 */
 			day: number;
 			/** Format: int64 */
@@ -2399,13 +2399,13 @@ export interface components {
 		};
 		OverviewOutputBody: {
 			/**
-			 * @description Width of the perDay and costByJob buckets: an hour for the 24h range and a UTC day for the others
+			 * @description Width of the perDay and costByJob buckets: an hour for the 24h range and a day in the requested time zone for the others
 			 * @enum {string}
 			 */
 			bucket: 'hour' | 'day';
 			/**
 			 * Format: int64
-			 * @description Width of one bucket in milliseconds
+			 * @description Width of one bucket in milliseconds, though a day that switches daylight saving time is shorter or longer
 			 */
 			bucketMs: number;
 			costByJob: components['schemas']['JobCost'][] | null;
@@ -6660,6 +6660,8 @@ export interface operations {
 		parameters: {
 			query?: {
 				range?: '24h' | '7d' | '30d' | '90d';
+				/** @description IANA time zone whose days and hours the buckets and the period follow, such as Europe/Zurich */
+				timezone?: string;
 			};
 			header?: never;
 			path?: never;

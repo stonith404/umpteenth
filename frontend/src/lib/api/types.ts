@@ -45,7 +45,7 @@ export type WorkspaceEvent = Schemas['WorkspaceEventDto'];
 export type StatsOverview = ResponseOf<'get-stats-overview'>;
 export type StatsRange = NonNullable<QueryOf<'get-stats-overview'>['range']>;
 export type StatsDayBucket = Schemas['DayBucket'];
-// The width of the overview's chart buckets: 'hour' for the 24h range, a UTC 'day' otherwise
+// The width of the overview's chart buckets: 'hour' for the 24h range, a 'day' of the requested zone otherwise
 export type StatsBucket = StatsOverview['bucket'];
 export type StatsJobCost = Schemas['JobCost'];
 // The KPI totals of one period, with a token count next to every cost

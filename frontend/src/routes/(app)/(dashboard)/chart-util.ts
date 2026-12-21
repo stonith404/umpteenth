@@ -11,20 +11,15 @@ export const NEUTRAL_CHART_COLOR = {
 	dark: 'color-mix(in oklab, var(--muted-foreground) 55%, var(--card))'
 };
 
-// Day buckets are UTC days, so their labels are formatted in UTC to stay on the right day in every time zone
-const dayFormat = new Intl.DateTimeFormat('en-US', {
-	month: 'short',
-	day: 'numeric',
-	timeZone: 'UTC'
-});
+// Buckets are days and hours of the viewer's zone, which the dashboard asks the overview for, so labels use it too
+const dayFormat = new Intl.DateTimeFormat('en-US', { month: 'short', day: 'numeric' });
 const weekdayFormat = new Intl.DateTimeFormat('en-US', {
 	weekday: 'short',
 	month: 'short',
-	day: 'numeric',
-	timeZone: 'UTC'
+	day: 'numeric'
 });
 
-// An axis label of a bucket: the UTC day, e.g. `Sep 21`, or the local hour, e.g. `14:00`
+// An axis label of a bucket: the day, e.g. `Sep 21`, or the hour, e.g. `14:00`
 export function formatBucketTick(value: Date | number, bucket: StatsBucket): string {
 	const ms = +value;
 	return bucket === 'hour' ? formatTime(ms) : dayFormat.format(ms);
@@ -55,7 +50,7 @@ const TICK_HALF_WIDTH = { day: 20, hour: 17 };
 const TICK_STEPS = { day: [1, 2, 3, 5, 7, 10, 14, 21, 30], hour: [1, 2, 3, 4, 6, 12] };
 
 // Picks the buckets that get an x label, as many as the plot's width fits without labels touching
-// The ticks are the data's own dates, because a chart's automatic time ticks fall on local midnights and would be labelled with the wrong UTC day
+// The ticks are the data's own dates, so every label sits under a bar
 // Days count back from the last bucket, which keeps today labelled, and hours fall on round hours of the viewer's clock
 export function bucketTicks(dates: Date[], bucket: StatsBucket, plotWidth: number): Date[] {
 	const count = dates.length;

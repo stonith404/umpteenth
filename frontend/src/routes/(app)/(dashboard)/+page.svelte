@@ -16,6 +16,7 @@
 	import { apiErrorToast, getErrorMessage } from '#lib/utils/error-util.js';
 	import { AGENT_FAILURE_PATTERN } from '#lib/components/runs/run-meta.js';
 	import { formatDuration, sentenceCase } from '#lib/utils/format-util.js';
+	import { localTimezone } from '#lib/utils/job-util.js';
 	import { tryCatch } from '#lib/utils/try-catch-util.js';
 	import { usageFormat } from '#lib/utils/usage-util.js';
 	import { subscribeWorkspaceEvents } from '#lib/utils/workspace-events.js';
@@ -65,7 +66,9 @@
 
 	async function load(value: StatsRange, quiet = false) {
 		const seq = ++requestSeq;
-		const result = await tryCatch(statsService.overview({ range: value }));
+		const result = await tryCatch(
+			statsService.overview({ range: value, timezone: localTimezone() })
+		);
 		if (seq !== requestSeq) return;
 		if (result.error) {
 			loadError = result.error;
