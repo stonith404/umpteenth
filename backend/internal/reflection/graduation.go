@@ -57,6 +57,8 @@ type runPattern struct {
 	AdHocBash int
 	// Idle means the agent finished the run saying it found nothing to do
 	Idle bool
+	// Pruned means the run's events were deleted after the retention period, so nothing shows what it did
+	Pruned bool
 	// Instructed means the run had additional instructions for it alone, so it shows something else than the job as it is
 	Instructed bool
 	// Summary and Outputs are what the run reported, redacted and shortened for the prompt
@@ -165,6 +167,10 @@ func qualifies(patterns []runPattern) (ok bool, reason string, done bool) {
 		if p.Instructed {
 			continue
 		}
+		// Runs before a pruned one were pruned as well, so searching further back can't complete the streak
+		if p.Pruned {
+			return false, fmt.Sprintf("the events of run #%d were deleted after the retention period, so its steps can't be compared", p.Number), true
+		}
 		if p.AdHocBash > maxAdHocBash {
 			return false, fmt.Sprintf("run #%d made %d ad-hoc bash calls, at most %d are allowed", p.Number, p.AdHocBash, maxAdHocBash), true
 		}
@@ -185,8 +191,9 @@ func qualifies(patterns []runPattern) (ok bool, reason string, done bool) {
 }
 
 // patternOf reduces a run's events to its toolkit and MCP call sequence, its ad-hoc bash calls and whether the agent found nothing to do
+// A finished run always has events, at least its status changes, until retention deletes them
 func patternOf(number int64, status, mode string, rows []reflectiondb.RunEventsRow) runPattern {
-	p := runPattern{Number: number, Status: status, Mode: mode, Sequence: []string{}}
+	p := runPattern{Number: number, Status: status, Mode: mode, Sequence: []string{}, Pruned: len(rows) == 0}
 	for _, row := range rows {
 		switch row.Type {
 		case events.TypeFinish:

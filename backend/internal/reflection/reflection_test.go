@@ -529,6 +529,8 @@ func TestGraduationCriteria(t *testing.T) {
 		"too few working runs":         {patterns: []runPattern{assisted(5, "toolkit__fetch"), idle(4), assisted(3, "toolkit__fetch")}, reason: "1 of its latest runs found nothing to do"},
 		"newest with instructions":     {patterns: []runPattern{instructed(8, "toolkit__fetch"), assisted(7, "toolkit__fetch"), assisted(6, "toolkit__fetch"), assisted(5, "toolkit__fetch")}, done: true, reason: "#8 had additional instructions"},
 		"failed with nothing to do":    {patterns: []runPattern{assisted(5, "toolkit__fetch"), patternOf(4, runner.StatusFailed, runner.ModeAssisted, quiet()), assisted(3, "toolkit__fetch"), assisted(2, "toolkit__fetch")}, done: true, reason: "#4 was a failed"},
+		// Without its events, a run would look like one that did the work without calling anything
+		"events deleted": {patterns: []runPattern{assisted(5, "bash:ls"), assisted(4), assisted(3)}, done: true, reason: "the events of run #4 were deleted"},
 	}
 	for name, c := range cases {
 		ok, reason, done := qualifies(c.patterns)
