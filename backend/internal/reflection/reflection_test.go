@@ -311,6 +311,48 @@ func TestReflectAsksAgainWhenChangesAreMissing(t *testing.T) {
 	require.ErrorContains(t, json.Unmarshal([]byte(`{"summary":"Fixed it","changed":false}`), &ans), "ops is missing")
 }
 
+func TestReflectToleratesASmallBudgetOverrun(t *testing.T) {
+	ctx := t.Context()
+	db := testutil.NewDatabaseForTest(t)
+	wid := testutil.SeedWorkspace(t, db)
+	jobID := testutil.SeedJob(t, db, wid, "skip")
+	pb := playbook.New(playbook.Dependencies{DB: db})
+
+	// The playbook just fits its budget
+	var full playbook.Content
+	for i := range 29 {
+		full.Learnings = append(full.Learnings, playbook.Learning{ID: fmt.Sprintf("L%d", i+1), Kind: "fact", Text: strings.Repeat("x", 400), Status: "active"})
+	}
+	require.Zero(t, full.OverBudget())
+	_, err := pb.Save(ctx, wid, jobID, full, playbook.VersionMeta{Author: playbook.AuthorUser})
+	require.NoError(t, err)
+
+	provider := fake.New()
+	m := newModule(db, pb, provider, runner.JobConfig{Instruction: "Rebase the fork", ModelID: "m1", ReflectionModelID: "m1"})
+	learn := func(count int) fake.ScriptedResponse {
+		ops := make([]any, count)
+		for i := range ops {
+			ops[i] = op(playbook.OpAddLearning, map[string]any{"text": strings.Repeat(string(rune('a'+i)), 500)})
+		}
+		return submit(t, map[string]any{"summary": "Learned", "changed": true, "usedLearnings": []string{}, "ops": ops})
+	}
+
+	// A playbook far over its budget is refused even after the model was asked to shorten it
+	run, err := m.queries.GetRun(ctx, reflectiondb.GetRunParams{WorkspaceID: wid, ID: seedRun(t, db, wid, jobID, 1, runner.ModeAssisted, 1)})
+	require.NoError(t, err)
+	provider.Enqueue(learn(5), learn(5))
+	_, err = m.reflect(ctx, run)
+	require.ErrorContains(t, err, "over its budget")
+
+	// The model is asked to shorten a small overrun too, but what it learned isn't thrown away when it stays over
+	provider.Enqueue(learn(1), learn(1))
+	res := reflectOn(t, m, wid, seedRun(t, db, wid, jobID, 2, runner.ModeAssisted, 1))
+	requests := provider.Requests()
+	require.Len(t, requests, 4)
+	assert.Contains(t, requests[3].Messages[len(requests[3].Messages)-1].Text(), "over its budget")
+	assert.NotNil(t, res.Version)
+}
+
 // fakeImages fails builds of Dockerfiles that use pip, which the default sandbox image doesn't have
 type fakeImages struct{ built []string }
 

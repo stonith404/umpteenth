@@ -103,6 +103,9 @@ func (m *Module) reflect(ctx context.Context, run reflectiondb.GetRunRow) (resul
 	in.Graduation = grad
 	actx := playbook.ApplyContext{SourceRunID: run.ID, BaseImage: job.BaseImage, Network: job.Network, ImageBuilds: m.deps.Images != nil, Secrets: slices.Collect(maps.Values(job.Env)), Graduation: grad.Eligible, NotGraduated: grad.Reason, GraduationOff: grad.Off, Inputs: job.InputNames, Limits: limitsOf(job.Limits)}
 
+	// maxOverBudget is how far over its budget a corrected playbook may still be, since a slightly longer prompt costs less than losing everything the run taught
+	const maxOverBudget = playbook.RenderBudgetTokens / 10
+
 	// Ask once, and once more with the problems when some operations didn't apply or the playbook grew over its budget
 	messages := []llm.Message{{Role: llm.RoleUser, Parts: []llm.Part{llm.TextPart(in.userMessage())}}}
 	var (
@@ -130,7 +133,7 @@ func (m *Module) reflect(ctx context.Context, run reflectiondb.GetRunRow) (resul
 		if over == 0 && !rejected {
 			break
 		}
-		if attempt == 1 && over > 0 {
+		if attempt == 1 && over > maxOverBudget {
 			return res, fmt.Errorf("the playbook would be %d tokens over its budget", over)
 		}
 		previous, _ := json.Marshal(ans)
