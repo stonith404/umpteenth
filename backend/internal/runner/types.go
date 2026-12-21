@@ -198,7 +198,7 @@ type Final struct {
 	VerifyTokens int64
 	// SelfImprove tells whether the job learns from its runs automatically
 	SelfImprove bool
-	// InstructionChanged is set while no reflection saw the job's changed instruction, which a main script written before it may not follow
+	// InstructionChanged is set while no reflection saw the job's changed instruction, which the playbook written before it may not follow
 	InstructionChanged bool
 }
 
@@ -226,7 +226,7 @@ func ReflectionWanted(run Run, final Final) bool {
 
 	// A successful scripted run costs nothing extra, since reflection has nothing to add, while a fallback means main needs repair
 	// After a handover the agent's work on the case main left it can teach the agent for the next one
-	// A changed instruction gets one reflection, which brings a main script written for the old one in line
+	// A changed instruction gets one reflection, which brings a playbook written for the old one in line
 	return run.Mode != ModeScripted || final.FellBack || final.HandedOver || final.Status != StatusSucceeded || final.InstructionChanged
 }
 

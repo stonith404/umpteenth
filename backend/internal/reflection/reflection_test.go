@@ -978,3 +978,53 @@ func TestReflectionSeesTheJobState(t *testing.T) {
 	assert.NotContains(t, input{}.userMessage(), "## Job state")
 	assert.Nil(t, (&Module{}).statePreview(context.Background(), "job", newRedactor(nil)))
 }
+
+func TestAToolkitFixOfAJobWithGraduationOffSkipsTheShadowRun(t *testing.T) {
+	ctx := t.Context()
+	db := testutil.NewDatabaseForTest(t)
+	wid, jobID, runID, pb := graduatedJob(t, db)
+
+	// The job kept the main script it had before graduation was turned off, which no run executes anymore
+	script := "#!/usr/bin/env python3\n# ump:name releases\n# ump:description Lists new releases that aren't excluded\nprint('[]')\n"
+	provider := fake.New()
+	answerWith(t, provider, op(playbook.OpUpsertScript, map[string]any{"content": script}))
+	job := mp3Job
+	job.Graduate = false
+	m := newModule(db, pb, provider, job)
+	tester := &fakeTester{}
+	m.tester = tester
+	res := reflectOn(t, m, wid, runID)
+
+	assert.Empty(t, tester.mains)
+	require.NotNil(t, res.Version)
+	_, content, err := pb.Current(ctx, jobID)
+	require.NoError(t, err)
+	require.Len(t, content.Toolkit, 1)
+}
+
+func TestAMainFixedForAChangedInstructionIsNotComparedWithTheOldOutputs(t *testing.T) {
+	ctx := t.Context()
+	db := testutil.NewDatabaseForTest(t)
+	wid, jobID, runID, pb := graduatedJob(t, db)
+
+	// The run followed the old main, so main fixed for the new instruction rightly picks another video
+	fixed := "#!/usr/bin/env bash\n/ump/toolkit/latest_mp3 --tab videos --channel \"$(jq -r .channel_url /ump/input.json)\"\n"
+	provider := fake.New()
+	answerWith(t, provider, op(playbook.OpUpdateMain, map[string]any{"content": fixed}))
+	tester := &fakeTester{results: []runner.ShadowResult{
+		{Passed: true, Outputs: map[string]json.RawMessage{"video_id": json.RawMessage(`"other-video"`), "mp3_size_bytes": json.RawMessage(`10`)}},
+	}}
+	job := mp3Job
+	job.InstructionChangedAt = new(int64(42))
+	m := newModule(db, pb, provider, job)
+	m.tester = tester
+	res := reflectOn(t, m, wid, runID)
+
+	require.NotNil(t, res.Version)
+	require.NotNil(t, res.Ops[0].Test)
+	assert.Equal(t, playbook.TestPassed, res.Ops[0].Test.Status)
+	assert.Contains(t, res.Ops[0].Test.Detail, "the instruction changed")
+	_, content, err := pb.Current(ctx, jobID)
+	require.NoError(t, err)
+	assert.Equal(t, fixed, *content.Main)
+}

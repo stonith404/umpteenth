@@ -554,7 +554,7 @@ type UpdateJobParams struct {
 }
 
 // Only a job still at the updated_at it was read with is written, so a concurrent change is detected instead of overwritten
-// A changed instruction is stamped, so the next reflection makes a main script written for the old one follow it
+// A changed instruction is stamped, so the next reflection makes a playbook written for the old one follow it
 func (q *Queries) UpdateJob(ctx context.Context, arg UpdateJobParams) (int64, error) {
 	result, err := q.db.ExecContext(ctx, updateJob,
 		arg.Name,

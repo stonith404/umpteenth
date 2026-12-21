@@ -57,9 +57,11 @@ Umpteenth checks every change on its own, so one bad change doesn't block the re
 
 Before a new or changed main script goes live, Umpteenth runs it once in a shadow run: a fresh sandbox with the input of the run that reflection learned from.
 Main must pass the same checks as a scripted run, and if the source run succeeded within the last hour, report the same outputs, except those that verify lists under `varies`.
+Outputs aren't compared while reflection hasn't yet checked the playbook against a changed instruction, since the source run may have followed the old one.
 If main fails, Umpteenth rejects it together with the changes it depends on, and the change offers **Show the shadow run's output**.
 
 Umpteenth skips the shadow run for a job whose spec or scripts declare side effects, since it can't hold back the requests main sends on its own.
+With **Graduate to a script** off, main never runs, so Umpteenth skips the shadow run too.
 It also skips it after a run that changed the [job state](../jobs/#job-state), since main would start from a different state than that run did.
 The change applies untried, and the **Learned** tab says why.
 

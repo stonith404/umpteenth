@@ -36,7 +36,8 @@ var mainOps = []string{playbook.OpProposeMain, playbook.OpUpdateMain, playbook.O
 // verifyMain tries a main script that reflection added or changed, directly or through what it depends on, in a shadow run before the change is applied
 // A main that fails is rejected with what went wrong, so the model can fix it in its second attempt instead of the next real run falling back
 func (m *Module) verifyMain(ctx context.Context, run reflectiondb.GetRunRow, runEvents []reflectiondb.RunEventsRow, job runner.JobConfig, current playbook.Content, next *playbook.Content, results []playbook.AppliedOp, res *result) error {
-	if next.Main == nil || !mainChanged(current, *next) {
+	// A job with graduation off never runs main, so trying it would only hold back the toolkit changes the agent uses
+	if !job.Graduate || next.Main == nil || !mainChanged(current, *next) {
 		return nil
 	}
 	primary := primaryMainOp(results)
@@ -142,6 +143,10 @@ func (m *Module) shadowSkipReason(run reflectiondb.GetRunRow, runEvents []reflec
 func comparableOutputs(run reflectiondb.GetRunRow, job runner.JobConfig, verify playbook.Verify) (map[string]json.RawMessage, string) {
 	if len(job.OutputNames) == 0 {
 		return nil, "the job declares no outputs"
+	}
+	// The run may have followed the old instruction through the playbook written for it, so a main fixed for the new one can rightly report something else
+	if job.InstructionChangedAt != nil {
+		return nil, "the instruction changed since the playbook was written"
 	}
 	if run.Status != runner.StatusSucceeded {
 		return nil, fmt.Sprintf("run #%d did not succeed", run.Number)
