@@ -27,6 +27,7 @@ import (
 	"github.com/stonith404/umpteenth/backend/internal/runner"
 	"github.com/stonith404/umpteenth/backend/internal/sandbox"
 	"github.com/stonith404/umpteenth/backend/internal/utils/crypto"
+	"github.com/stonith404/umpteenth/backend/internal/utils/shares"
 )
 
 // SecretExpander replaces {{secret:NAME}} references with secret values
@@ -67,6 +68,8 @@ type Module struct {
 	queries  *mcpserversdb.Queries
 	manager  *mcp.Manager
 	oauthKey []byte
+	// tests counts each person's running test sandboxes
+	tests *shares.Shares
 
 	// tokens caches each server's OAuth token refresher by server ID
 	tokensMu sync.Mutex
@@ -80,7 +83,7 @@ func New(deps Dependencies) (*Module, error) {
 	}
 	return &Module{
 		deps: deps, db: deps.DB, queries: mcpserversdb.New(deps.DB), manager: mcp.NewManager(deps.Egress),
-		oauthKey: key, tokens: map[string]cachedTokens{},
+		oauthKey: key, tokens: map[string]cachedTokens{}, tests: shares.New(2),
 	}, nil
 }
 
@@ -449,11 +452,17 @@ func (m *Module) test(ctx context.Context, in *idInput) (*testOutput, error) {
 			return nil, apperror.Unsupported("No sandbox adapter is available to test stdio servers")
 		}
 
-		// Test sandboxes skip the run queue and its concurrency limit, so each person may start only a few of them a minute in a workspace
-		err = middleware.CheckRateLimit(ctx, m.deps.TestLimiter, "mcp-test:"+wid+":"+principal.CallerID(ctx))
+		// Test sandboxes skip the run queue and its concurrency limit, so each person may start only a few of them a minute and run two at once on a replica, over all workspaces
+		caller := principal.CallerID(ctx)
+		err = middleware.CheckRateLimit(ctx, m.deps.TestLimiter, "mcp-test:"+caller)
 		if err != nil {
 			return nil, err
 		}
+		release, ok := m.tests.Acquire(caller)
+		if !ok {
+			return nil, apperror.New(apperror.CodeRateLimited, http.StatusTooManyRequests, "Two of your MCP server tests are running already, try again once one of them has finished")
+		}
+		defer release()
 
 		// The test sandbox reaches the internet through the egress proxy, so a server started with npx or uvx can install itself
 		token := crypto.RandomToken(32)

@@ -11,6 +11,7 @@ import (
 
 	"github.com/stonith404/umpteenth/backend/internal/apperror"
 	"github.com/stonith404/umpteenth/backend/internal/mcpservers/mcpserversdb"
+	"github.com/stonith404/umpteenth/backend/internal/principal"
 	"github.com/stonith404/umpteenth/backend/internal/sandbox"
 	"github.com/stonith404/umpteenth/backend/internal/sandbox/fake"
 	"github.com/stonith404/umpteenth/backend/internal/testutil"
@@ -52,6 +53,40 @@ func TestStdioTestsAreRateLimitedBeforeTheSandboxStarts(t *testing.T) {
 	out, err := m.test(ctx, &idInput{ID: remote.ID})
 	require.NoError(t, err)
 	require.False(t, out.Body.OK)
+}
+
+// blockingAdapter keeps every test sandbox starting until the test ends its context
+type blockingAdapter struct {
+	*fake.Adapter
+	starting chan struct{}
+}
+
+func (a *blockingAdapter) Create(ctx context.Context, _ sandbox.Spec) (sandbox.Sandbox, error) {
+	a.starting <- struct{}{}
+	<-ctx.Done()
+	return nil, ctx.Err()
+}
+
+func TestOnePersonsTestSandboxesAreLimitedOverAllWorkspaces(t *testing.T) {
+	m, ctx, _ := newTestModule(t)
+	adapter := &blockingAdapter{Adapter: fake.New(), starting: make(chan struct{})}
+	m.deps.Adapter = adapter
+	m.deps.DefaultImage = func(context.Context, string) string { return "img" }
+
+	// Two tests run in one workspace
+	first := addServer(t, m, ctx, serverBody{Name: "local", Transport: "stdio", Command: "npx"})
+	blocked, cancel := context.WithCancel(ctx)
+	defer cancel()
+	for range 2 {
+		go func() { _, _ = m.test(blocked, &idInput{ID: first.ID}) }()
+		<-adapter.starting
+	}
+
+	// A third one is refused in another workspace of the same person too
+	other := principal.WithPrincipal(t.Context(), principal.Principal{UserID: "u1", WorkspaceID: testutil.SeedWorkspace(t, m.db)})
+	second := addServer(t, m, other, serverBody{Name: "local", Transport: "stdio", Command: "npx"})
+	_, err := m.test(other, &idInput{ID: second.ID})
+	require.True(t, apperror.IsCode(err, apperror.CodeRateLimited), err)
 }
 
 func TestStaleServerUpdateCannotRebindANewLogin(t *testing.T) {

@@ -185,8 +185,8 @@ func (m *Module) compileSpec(ctx context.Context, wid, instruction string, write
 		return compiledSpec{}, err
 	}
 
-	// No run or spend limit counts the compile step's model calls, so each person gets only a few of them a minute in a workspace
-	err = middleware.CheckRateLimit(ctx, m.deps.CompileLimiter, "compile:"+wid+":"+principal.CallerID(ctx))
+	// No run or spend limit counts the compile step's model calls, so each person gets only a few of them a minute over all workspaces
+	err = middleware.CheckRateLimit(ctx, m.deps.CompileLimiter, "compile:"+principal.CallerID(ctx))
 	if err != nil {
 		return compiledSpec{}, err
 	}

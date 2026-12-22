@@ -202,7 +202,7 @@ type importOutput struct {
 func (m *Module) importSkill(ctx context.Context, in *importInput) (*importOutput, error) {
 	wid := principal.WorkspaceID(ctx)
 	rawURL := strings.TrimSpace(in.Body.URL)
-	err := m.allowImport(ctx, wid)
+	err := m.allowImport(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -274,7 +274,7 @@ type previewOutput struct {
 // previewImport lists the skills in a GitHub folder, so the user can pick which ones to add
 func (m *Module) previewImport(ctx context.Context, in *previewInput) (*previewOutput, error) {
 	wid := principal.WorkspaceID(ctx)
-	err := m.allowImport(ctx, wid)
+	err := m.allowImport(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -298,14 +298,14 @@ func (m *Module) previewImport(ctx context.Context, in *previewInput) (*previewO
 }
 
 // allowImport takes one of the caller's downloads, since a link can point at a large repository
-func (m *Module) allowImport(ctx context.Context, wid string) error {
-	return middleware.CheckRateLimit(ctx, m.deps.ImportLimiter, "skill-import:"+wid+":"+principal.CallerID(ctx))
+func (m *Module) allowImport(ctx context.Context) error {
+	return middleware.CheckRateLimit(ctx, m.deps.ImportLimiter, "skill-import:"+principal.CallerID(ctx))
 }
 
 // fetch downloads the skill a link points at, within the caller's share of downloads
-func (m *Module) fetch(ctx context.Context, wid, rawURL string) (*Archive, string, error) {
+func (m *Module) fetch(ctx context.Context, rawURL string) (*Archive, string, error) {
 	rawURL = strings.TrimSpace(rawURL)
-	if err := m.allowImport(ctx, wid); err != nil {
+	if err := m.allowImport(ctx); err != nil {
 		return nil, "", err
 	}
 	a, err := m.importFrom(ctx, rawURL)
@@ -430,7 +430,7 @@ func (m *Module) reimportSkill(ctx context.Context, in *reimportInput) (*skillOu
 	if rawURL == "" {
 		return nil, apperror.InvalidField("url", "required", "is required for a skill that wasn't imported from a link")
 	}
-	a, source, err := m.fetch(ctx, wid, rawURL)
+	a, source, err := m.fetch(ctx, rawURL)
 	if err != nil {
 		return nil, err
 	}

@@ -228,7 +228,7 @@ func TestCompileIsRateLimitedPerCaller(t *testing.T) {
 	_, err = f.m.withRebuiltSpec(ctx, f.wid, f.jobID, jobPatch{Instruction: new("Something new")})
 	require.True(t, apperror.IsCode(err, apperror.CodeRateLimited), err)
 	require.Empty(t, f.provider.Requests())
-	require.Equal(t, []string{"compile:" + f.wid + ":u1", "compile:" + f.wid + ":u1"}, limiter.keys)
+	require.Equal(t, []string{"compile:u1", "compile:u1"}, limiter.keys)
 
 	// An unchanged instruction needs no model call, so it doesn't count against the limit
 	f.patch(t, jobPatch{Name: new("Renamed"), Instruction: new("Post stale PRs of acme/api to #eng")})
