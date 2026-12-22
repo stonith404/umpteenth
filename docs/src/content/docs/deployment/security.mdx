@@ -147,3 +147,7 @@ Saving such a URL then fails with `points to a private or local network address`
 The addresses in `network.blocked_targets` stay refused whatever this option says.
 While either option refuses an address, Umpteenth ignores `HTTP_PROXY` and `HTTPS_PROXY` for these calls, since it can only check connections it makes itself.
 Sandboxes ignore `network.allow_private_targets` and follow their job's network setting.
+
+Umpteenth refuses job images on a registry at such an address as well, unless they come from `sandbox.registry.repository`.
+On Kubernetes, the node pulls the image after that check, so a registry that redirects or changes its DNS answer can still point the node at a private address.
+If people you don't trust write jobs, add a firewall that keeps the sandbox nodes away from internal services.

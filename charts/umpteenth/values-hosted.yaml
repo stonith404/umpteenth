@@ -5,6 +5,7 @@
 # The cluster needs, before the install:
 # - A network plugin that enforces NetworkPolicies
 # - Nodes for sandboxes only, with gVisor, no swap, the kubelet's podPidsLimit set, the label umpteenth.dev/sandboxes=true and the taint umpteenth.dev/sandboxes=true:NoSchedule
+# - A firewall that keeps those nodes away from internal services other than the cluster's own, since they pull the images jobs name themselves
 # - A RuntimeClass named gvisor
 # - The Secrets named below, in the release namespace
 
@@ -29,7 +30,7 @@ config:
     # Without workspaces, everyone who signs in shares one and sees each other's jobs
     enabled: true
   network:
-    # Model providers, MCP servers and webhooks that people enter must not lead into the cluster
+    # Model providers, MCP servers, webhooks and image registries that people enter must not lead into the cluster
     allow_private_targets: false
 
 sandbox:

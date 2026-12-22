@@ -52,6 +52,9 @@ func (a *Adapter) create(ctx context.Context, spec sandbox.Spec) (sandbox.Sandbo
 		if err := sandbox.CheckRegistrySource(spec.Image, a.cfg.Registry, spec.JobID, a.cfg.DefaultImage); err != nil {
 			return nil, err
 		}
+		if err := a.checkRegistry(ctx, spec.Image); err != nil {
+			return nil, err
+		}
 	}
 	if spec.AgentUser == "" {
 		spec.AgentUser = sandbox.UserAgent

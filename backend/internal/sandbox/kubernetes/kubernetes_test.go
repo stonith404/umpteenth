@@ -21,6 +21,7 @@ import (
 	corev1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/api/resource"
 
+	"github.com/stonith404/umpteenth/backend/internal/egress"
 	"github.com/stonith404/umpteenth/backend/internal/sandbox"
 )
 
@@ -344,4 +345,16 @@ func TestBuildPodsTrustTheExtraCACertificates(t *testing.T) {
 	a.cfg.BuildkitAddress = "tcp://buildkit:1234"
 	c = b.buildPod("build", ref, sandbox.BuildSpec{WorkspaceID: "workspace-one"}).Spec.Containers[0]
 	require.Empty(t, c.Env)
+}
+
+// Nodes pull a job's image themselves, so a job could otherwise make them connect to addresses its sandbox can't reach
+func TestCreateRefusesImagesOnPrivateRegistries(t *testing.T) {
+	a := testAdapter(t, Config{Registry: "10.0.0.9:5000/jobs", DefaultImage: "10.0.0.8:5000/sandbox:1", CheckURL: egress.New(false).CheckURL})
+	for _, image := range []string{"10.0.0.5:5432/x:1", "169.254.169.254/latest:1", "[::1]:5000/x:1", "localhost:5000/x:1"} {
+		_, err := a.Create(t.Context(), sandbox.Spec{Image: image, JobID: "1"})
+		require.ErrorContains(t, err, "private or local network address", image)
+	}
+
+	// The configured registry is the operator's choice
+	require.NoError(t, a.checkRegistry(t.Context(), "10.0.0.9:5000/jobs/job-1:abc"))
 }

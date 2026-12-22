@@ -127,6 +127,7 @@ func initSandboxAdapter(ctx context.Context, cfg *config.Config, instanceID, hos
 			RegistryPassword:     cfg.Sandbox.Registry.Password,
 			InsecureRegistry:     k.InsecureRegistry,
 			ClusterRanges:        clusterRanges,
+			CheckURL:             guard.CheckURL,
 			RegistryTransport:    guard.HTTPClient(0).Transport,
 			BrokerHost:           cfg.Sandbox.BrokerHost,
 			BrokerPort:           cfg.Server.BrokerPort,
