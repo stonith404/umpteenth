@@ -128,20 +128,23 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        engine: [docker, gvisor, kubernetes]
+        engine: [docker, gvisor, kubernetes, kubernetes-gvisor]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: backend/go.mod
           cache-dependency-path: backend/go.sum
-      - name: Install gVisor
-        if: matrix.engine == 'gvisor'
+      - name: Download gVisor
+        if: endsWith(matrix.engine, 'gvisor')
         run: |
-          url="https://storage.googleapis.com/gvisor/releases/release/20260921/$(uname -m)"
+          url="https://storage.googleapis.com/gvisor/releases/release/20261214/$(uname -m)"
           wget -q "$url/gvisor.tar.bz2" "$url/gvisor.tar.bz2.sha512"
           sha512sum -c gvisor.tar.bz2.sha512
           mkdir gvisor && tar -xjf gvisor.tar.bz2 -C gvisor
+      - name: Install gVisor in Docker
+        if: matrix.engine == 'gvisor'
+        run: |
           sudo cp -r gvisor/runsc gvisor/containerd-shim-runsc-v1 gvisor/gvisor-bin /usr/local/bin/
           sudo /usr/local/bin/runsc install -- --overlay2=none --file-access=shared
           sudo systemctl restart docker
@@ -151,7 +154,7 @@ jobs:
       # Pods reach the suite's stub broker through the gateway of kind's network, and job images go to a registry on it
       # Init containers copy the ump CLI from an image that holds nothing else, which stands in for the Umpteenth image
       - name: Start a kind cluster
-        if: matrix.engine == 'kubernetes'
+        if: startsWith(matrix.engine, 'kubernetes')
         run: |
           eval "$(tests/setup/kind.sh)"
           mkdir ump-bootstrap
@@ -168,9 +171,30 @@ jobs:
             echo "SANDBOXTEST_REGISTRY=$KIND_REGISTRY_ADDR/sandboxtest"
             echo "SANDBOXTEST_REGISTRY_INSECURE=true"
           } >> "$GITHUB_ENV"
+      # Kubernetes doesn't cap the swap of gVisor pods, so the out-of-memory check needs a node without any
+      - name: Install gVisor in the cluster
+        if: matrix.engine == 'kubernetes-gvisor'
+        run: |
+          sudo swapoff -a
+          node=umpteenth-control-plane
+          docker cp gvisor/. "$node:/usr/local/bin/"
+          docker exec -i "$node" tee -a /etc/containerd/config.toml <<'TOML'
+
+          [plugins."io.containerd.grpc.v1.cri".containerd.runtimes.runsc]
+            runtime_type = "io.containerd.runsc.v1"
+          TOML
+          docker exec "$node" systemctl restart containerd
+          kubectl apply -f - <<'YAML'
+          apiVersion: node.k8s.io/v1
+          kind: RuntimeClass
+          metadata:
+            name: gvisor
+          handler: runsc
+          YAML
+          echo "SANDBOXTEST_RUNTIME_CLASS=gvisor" >> "$GITHUB_ENV"
       - name: Conformance suite
         working-directory: backend
-        run: go test -tags exclude_frontend,exclude_ump,integration -count=1 -timeout 25m ${{ matrix.engine == 'kubernetes' && './internal/sandbox/kubernetes/...' || './internal/sandbox/...' }}
+        run: go test -tags exclude_frontend,exclude_ump,integration -count=1 -timeout 25m ${{ startsWith(matrix.engine, 'kubernetes') && './internal/sandbox/kubernetes/...' || './internal/sandbox/...' }}
 
   frontend:
     runs-on: ubuntu-latest

@@ -6,7 +6,7 @@ set -euo pipefail
 
 name=umpteenth-gvisor-engine
 port=23750
-release="${GVISOR_RELEASE:-20260921}"
+release="${GVISOR_RELEASE:-20261214}"
 image="${SANDBOX_IMAGE:-ghcr.io/stonith404/umpteenth-sandbox:latest}"
 
 if [ "${1:-up}" = "down" ]; then
