@@ -198,6 +198,9 @@ func TestValidateRejectsInconsistentCombinations(t *testing.T) {
 
 	_, err = load("", map[string]string{"APP_ENV": "development", "APP_ENCRYPTION_KEY": testEncryptionKey, "NETWORK_BLOCKED_TARGETS": "203.0.113.7, example.com"})
 	require.ErrorContains(t, err, `network.blocked_targets (NETWORK_BLOCKED_TARGETS): "example.com" is neither an IP address nor a CIDR range`)
+
+	_, err = load("", map[string]string{"APP_ENV": "development", "APP_ENCRYPTION_KEY": testEncryptionKey, "NETWORK_BLOCKED_PORTS": "25, smtp"})
+	require.ErrorContains(t, err, `network.blocked_ports (NETWORK_BLOCKED_PORTS): "smtp" is not a port number`)
 }
 
 func TestBlockedRangesAcceptAddressesAndRanges(t *testing.T) {

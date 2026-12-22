@@ -11,6 +11,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -219,13 +220,19 @@ func TestProxyRefusesSandboxesWithoutProxiedNetwork(t *testing.T) {
 func TestProxyServesGrantsWithoutARun(t *testing.T) {
 	h := newProxyHarness(t, sandbox.NetworkAllowlist, nil)
 
-	// Image builds and MCP server tests hold a grant of their own, whose connections no timeline records
-	revoke := h.registry.GrantProxy("build-token", &runner.ProxyGrant{Network: sandbox.NetworkInternet})
+	logs := &lockedBuffer{}
+	previous := slog.Default()
+	slog.SetDefault(slog.New(slog.NewTextHandler(logs, nil)))
+	t.Cleanup(func() { slog.SetDefault(previous) })
+
+	// Image builds and MCP server tests hold a grant of their own, whose connections no timeline records, only the log
+	revoke := h.registry.GrantProxy("build-token", &runner.ProxyGrant{WorkspaceID: "w1", Network: sandbox.NetworkInternet})
 	resp, err := h.client("build-token").Get("http://deb.debian.org/debian/")
 	require.NoError(t, err)
 	_ = resp.Body.Close()
 	assert.Equal(t, http.StatusOK, resp.StatusCode)
 	assert.Empty(t, h.proxyEvents(t))
+	assert.Contains(t, logs.String(), "host=deb.debian.org workspace=w1")
 
 	// A revoked grant no longer opens the proxy
 	revoke()
@@ -259,12 +266,13 @@ func TestProxyStaysOffContainersAndBlockedRanges(t *testing.T) {
 	b := New(Dependencies{
 		Live:             runner.NewRegistry(),
 		Blocked:          []netip.Prefix{netip.MustParsePrefix("203.0.113.7/32"), netip.MustParsePrefix("2001:db8::/32")},
+		BlockedPorts:     []string{"25"},
 		ContainerAddress: func(addr netip.Addr) bool { return slices.Contains(containers, addr) },
 	})
 
-	// Even a job that may reach the private network can't reach a container, a blocked address or cloud metadata, however the address is spelled
+	// Even a job that may reach the private network can't reach a container, a blocked address, a blocked port or cloud metadata, however the address is spelled
 	dial := b.dialer(true)
-	for _, target := range []string{"172.18.0.5:5432", "[::ffff:172.18.0.5]:5432", "[fd00:18::5%1]:5432", "203.0.113.7:443", "[2001:db8::7%1]:443", "[fd00:ec2::254%1]:80"} {
+	for _, target := range []string{"172.18.0.5:5432", "[::ffff:172.18.0.5]:5432", "[fd00:18::5%1]:5432", "203.0.113.7:443", "[2001:db8::7%1]:443", "[fd00:ec2::254%1]:80", "8.8.8.8:25", "10.0.0.5:25"} {
 		_, err := dial(t.Context(), "tcp", target)
 		require.ErrorIs(t, err, errRefusedAddress, target)
 	}

@@ -15,6 +15,7 @@ const maxProxyConns = 256
 // ProxyGrant lets a sandbox or an image build use the egress proxy on the broker listener, under the network policy it was created with
 // Runs, shadow runs, MCP server tests and image builds each hold one for as long as their sandbox or build lives
 type ProxyGrant struct {
+	WorkspaceID         string
 	Network             sandbox.NetworkPolicy
 	AllowedDomains      []string
 	AllowPrivateNetwork bool
@@ -34,7 +35,7 @@ type ProxyGrant struct {
 
 // runGrant is the proxy grant of a run's sandbox, which follows the job's network settings
 func runGrant(live *LiveRun) *ProxyGrant {
-	return &ProxyGrant{Network: live.Job.Network, AllowedDomains: live.Job.AllowedDomains, AllowPrivateNetwork: live.Job.AllowPrivateNetwork, Live: live}
+	return &ProxyGrant{WorkspaceID: live.Run.WorkspaceID, Network: live.Job.Network, AllowedDomains: live.Job.AllowedDomains, AllowPrivateNetwork: live.Job.AllowPrivateNetwork, Live: live}
 }
 
 // FirstHost reports whether the egress proxy connects to a host for the first time under this grant, so the timeline shows each host once

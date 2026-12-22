@@ -71,7 +71,7 @@ type Dependencies struct {
 	// MaintenanceDisabled skips the GC cron job, like the other maintenance jobs in test mode
 	MaintenanceDisabled bool
 	// GrantProxy lets a build reach the internet through the egress proxy until revoke is called; builds get no network without it
-	GrantProxy func(token string, network sandbox.NetworkPolicy) (revoke func())
+	GrantProxy func(workspaceID, token string) (revoke func())
 	// Egress vets the registries a Dockerfile pulls images from, which the builder reaches directly rather than through the egress proxy
 	Egress URLChecker
 }
@@ -360,7 +360,7 @@ func (m *Module) rebuildLocal(ctx context.Context, img imagesdb.Image, lb *local
 func (m *Module) buildWithProxy(ctx context.Context, spec sandbox.BuildSpec) (sandbox.Image, error) {
 	if m.deps.GrantProxy != nil {
 		spec.Broker.Token = crypto.RandomToken(32)
-		revoke := m.deps.GrantProxy(spec.Broker.Token, sandbox.NetworkInternet)
+		revoke := m.deps.GrantProxy(spec.WorkspaceID, spec.Broker.Token)
 		defer revoke()
 	}
 	return m.deps.Builder.BuildImage(ctx, spec)

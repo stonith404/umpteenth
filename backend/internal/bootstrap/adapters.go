@@ -46,9 +46,9 @@ func guardedFactories(factories map[string]providers.Factory, guard *egress.Guar
 }
 
 // proxyGranter lets modules without a run open the egress proxy for a sandbox or build of their own, such as an image build or an MCP server test
-func proxyGranter(registry *runner.Registry) func(token string, network sandbox.NetworkPolicy) (revoke func()) {
-	return func(token string, network sandbox.NetworkPolicy) func() {
-		return registry.GrantProxy(token, &runner.ProxyGrant{Network: network})
+func proxyGranter(registry *runner.Registry) func(workspaceID, token string) (revoke func()) {
+	return func(workspaceID, token string) func() {
+		return registry.GrantProxy(token, &runner.ProxyGrant{WorkspaceID: workspaceID, Network: sandbox.NetworkInternet})
 	}
 }
 

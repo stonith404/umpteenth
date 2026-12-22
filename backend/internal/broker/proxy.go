@@ -6,9 +6,11 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"net"
 	"net/http"
 	"net/netip"
+	"slices"
 	"strings"
 	"syscall"
 	"time"
@@ -228,9 +230,20 @@ func (b *Broker) forward(w http.ResponseWriter, r *http.Request, grant *runner.P
 }
 
 // recordProxy puts the first connection to each host and every refusal on the run's timeline, within the run's limit of broker calls
-// Grants of image builds and MCP server tests belong to no run, so nothing records their connections
+// Grants of image builds and MCP server tests belong to no run, so only the log shows their connections
 func (b *Broker) recordProxy(ctx context.Context, grant *runner.ProxyGrant, host string, err error) {
-	if grant.Live == nil || (err == nil && !grant.FirstHost(host)) {
+	if err == nil {
+		if !grant.FirstHost(host) {
+			return
+		}
+		// Whoever wrote the job can delete its runs with their timelines, while the operator has to answer for what left this server
+		attrs := []any{slog.String("host", clip(host)), slog.String("workspace", grant.WorkspaceID)}
+		if grant.Live != nil {
+			attrs = append(attrs, slog.String("run", grant.Live.Run.ID))
+		}
+		slog.InfoContext(ctx, "Sandbox connected to a host", attrs...)
+	}
+	if grant.Live == nil {
 		return
 	}
 	payload := map[string]any{"endpoint": clip("proxy " + host), "ok": err == nil}
@@ -265,11 +278,11 @@ func DomainAllowed(host string, allowed []string) bool {
 
 // guardedDialer checks every address it connects to, so a name that resolves to a private address can't reach the private network
 // Loopback and metadata addresses are refused even for jobs that may reach the private network, since they lead to Umpteenth itself and the host's credentials
-// What offLimits reports is refused for every job
-func guardedDialer(offLimits func(netip.Addr) bool) func(allowPrivate bool) dialFunc {
+// What offLimits reports and the blocked ports are refused for every job
+func guardedDialer(offLimits func(netip.Addr) bool, blockedPorts []string) func(allowPrivate bool) dialFunc {
 	return func(allowPrivate bool) dialFunc {
 		dialer := &net.Dialer{Timeout: proxyDialTimeout, Control: func(_, address string, _ syscall.RawConn) error {
-			host, _, err := net.SplitHostPort(address)
+			host, port, err := net.SplitHostPort(address)
 			if err != nil {
 				return err
 			}
@@ -279,6 +292,9 @@ func guardedDialer(offLimits func(netip.Addr) bool) func(allowPrivate bool) dial
 			}
 			if refused(addr, allowPrivate) || (offLimits != nil && offLimits(addr)) {
 				return fmt.Errorf("%w: %s", errRefusedAddress, host)
+			}
+			if slices.Contains(blockedPorts, port) {
+				return fmt.Errorf("%w: port %s is blocked", errRefusedAddress, port)
 			}
 			return nil
 		}}

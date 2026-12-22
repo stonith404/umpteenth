@@ -201,6 +201,7 @@ The `kubernetes` adapter has options of its own under `sandbox.kubernetes`, whic
 |---|---|---|
 | `network.allow_private_targets`<br />`NETWORK_ALLOW_PRIVATE_TARGETS` | `true` | Lets Umpteenth itself call model providers, HTTP MCP servers and notification webhooks at private or local addresses. Sandboxes follow their job's network setting instead, see [Security](../security/#umpteenths-own-outbound-calls). |
 | `network.blocked_targets`<br />`NETWORK_BLOCKED_TARGETS` | empty | IP addresses and CIDR ranges that neither Umpteenth's own calls nor the egress proxy of sandboxes connect to, such as the host's own public address. They stay blocked with `network.allow_private_targets` and **Allow private network**, see [Security](../security/#the-egress-proxy). |
+| `network.blocked_ports`<br />`NETWORK_BLOCKED_PORTS` | empty | Ports the egress proxy of sandboxes connects to on no address, such as `25` to stop jobs from sending mail straight to other mail servers. |
 
 ### Models
 

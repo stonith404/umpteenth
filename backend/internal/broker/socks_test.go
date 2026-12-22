@@ -110,7 +110,7 @@ func TestSOCKSRefusesWhatTheHTTPProxyRefuses(t *testing.T) {
 }
 
 func TestSOCKSRefusesPrivateAddresses(t *testing.T) {
-	h := newProxyHarness(t, sandbox.NetworkInternet, nil, func(b *Broker) { b.dialer = guardedDialer(nil) })
+	h := newProxyHarness(t, sandbox.NetworkInternet, nil, func(b *Broker) { b.dialer = guardedDialer(nil, nil) })
 
 	// An IPv4 literal on loopback passes the name check but not the dialer
 	conn, status := socksAuth(t, h.addr(), "secret-token")

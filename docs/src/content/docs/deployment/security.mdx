@@ -108,6 +108,10 @@ network:
 Entries take single addresses or CIDR ranges, such as `198.51.100.0/24`, and Umpteenth refuses to start with anything else.
 The list applies to [Umpteenth's own outbound calls](#umpteenths-own-outbound-calls) as well.
 
+Jobs can connect to any port of an allowed address.
+If people you don't know write jobs, put `25` into `network.blocked_ports`, or a job can send spam from your IP address.
+For abuse reports, the server log has a `Sandbox connected to a host` line with the workspace and run ID for each host a sandbox connects to, even after someone deletes the run.
+
 An **Allowed domains only** job gets through only with a name on its list, never with a bare IP address.
 The proxy matches the name a client asks for and doesn't look inside the encrypted connection, so a client can use domain fronting to reach other sites behind a CDN that serves a listed name.
 

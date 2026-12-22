@@ -40,6 +40,8 @@ type Dependencies struct {
 	State runner.StateStores
 	// Blocked are the ranges the operator blocks, which the egress proxy never connects to
 	Blocked []netip.Prefix
+	// BlockedPorts are the ports the egress proxy never connects to, whatever the address
+	BlockedPorts []string
 	// ContainerAddress reports whether an address belongs to a container of the sandbox backend, such as another run's sandbox, which the egress proxy never connects to either
 	ContainerAddress func(netip.Addr) bool
 }
@@ -60,7 +62,7 @@ func New(deps Dependencies) *Broker {
 	offLimits := func(addr netip.Addr) bool {
 		return egress.InRanges(addr, deps.Blocked) || (deps.ContainerAddress != nil && deps.ContainerAddress(egress.Reached(addr)))
 	}
-	return &Broker{deps: deps, dialer: guardedDialer(offLimits), sniffTimeout: defaultSniffTimeout, socksHandshakeTimeout: defaultSOCKSHandshakeTimeout}
+	return &Broker{deps: deps, dialer: guardedDialer(offLimits, deps.BlockedPorts), sniffTimeout: defaultSniffTimeout, socksHandshakeTimeout: defaultSOCKSHandshakeTimeout}
 }
 
 // Handler returns the broker's HTTP handler

@@ -277,6 +277,8 @@ type Network struct {
 	AllowPrivateTargets bool `yaml:"allow_private_targets" default:"true"`
 	// BlockedTargets are IP addresses and CIDR ranges that neither Umpteenth itself nor sandboxes may reach, e.g. the host's own public address
 	BlockedTargets []string `yaml:"blocked_targets"`
+	// BlockedPorts are the ports the egress proxy of sandboxes connects to on no address, e.g. 25 to keep jobs from sending spam
+	BlockedPorts []string `yaml:"blocked_ports"`
 }
 
 // BlockedRanges parses the blocked targets, where a single address stands for a range of just itself

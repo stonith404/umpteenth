@@ -57,7 +57,7 @@ type Dependencies struct {
 	Adapter      sandbox.Adapter
 	DefaultImage func(ctx context.Context, workspaceID string) string
 	// GrantProxy lets the test sandbox reach the internet through the egress proxy until revoke is called
-	GrantProxy func(token string, network sandbox.NetworkPolicy) (revoke func())
+	GrantProxy func(workspaceID, token string) (revoke func())
 	// TestLimiter bounds the test sandboxes per person and workspace, which runs.max_concurrent doesn't count; nil admits every test
 	TestLimiter RateLimiter
 }
@@ -467,7 +467,7 @@ func (m *Module) test(ctx context.Context, in *idInput) (*testOutput, error) {
 		// The test sandbox reaches the internet through the egress proxy, so a server started with npx or uvx can install itself
 		token := crypto.RandomToken(32)
 		if m.deps.GrantProxy != nil {
-			revoke := m.deps.GrantProxy(token, sandbox.NetworkInternet)
+			revoke := m.deps.GrantProxy(wid, token)
 			defer revoke()
 		}
 		sb, err = m.deps.Adapter.Create(testCtx, sandbox.Spec{

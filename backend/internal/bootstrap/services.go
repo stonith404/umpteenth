@@ -300,7 +300,7 @@ func initServices(ctx context.Context, cfg *config.Config, db *database.DB, acto
 	if c, ok := svc.adapter.(sandbox.Containers); ok {
 		containerAddress = c.ContainerAddress
 	}
-	svc.broker = broker.New(broker.Dependencies{Runs: svc.runs, Live: registry, State: stateStores{svc.jobs}, Blocked: blocked, ContainerAddress: containerAddress})
+	svc.broker = broker.New(broker.Dependencies{Runs: svc.runs, Live: registry, State: stateStores{svc.jobs}, Blocked: blocked, BlockedPorts: cfg.Network.BlockedPorts, ContainerAddress: containerAddress})
 
 	return svc, nil
 }

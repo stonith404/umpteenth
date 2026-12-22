@@ -40,6 +40,8 @@ config:
   network:
     # Model providers, MCP servers, webhooks and image registries that people enter must not lead into the cluster
     allow_private_targets: false
+    # Jobs could send spam from your addresses over SMTP, while the ports for submitting mail need an account
+    blocked_ports: [25]
 
 sandbox:
   # Umpteenth manages Secrets in the sandbox namespace, so its own stay out of there

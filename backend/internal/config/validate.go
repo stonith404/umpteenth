@@ -8,6 +8,7 @@ import (
 	"net/url"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -84,6 +85,11 @@ func (c *Config) Validate() error {
 
 	if _, err := c.Network.BlockedRanges(); err != nil {
 		return fmt.Errorf("%s: %w", describe("network.blocked_targets"), err)
+	}
+	for _, port := range c.Network.BlockedPorts {
+		if _, err := strconv.ParseUint(port, 10, 16); err != nil {
+			return fmt.Errorf("%s: %q is not a port number", describe("network.blocked_ports"), port)
+		}
 	}
 
 	// Every instance needs its own key because the same key encrypts stored credentials and signs sessions
