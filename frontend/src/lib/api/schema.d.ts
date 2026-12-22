@@ -299,6 +299,23 @@ export interface paths {
 		patch?: never;
 		trace?: never;
 	};
+	'/api/invites/decline': {
+		parameters: {
+			query?: never;
+			header?: never;
+			path?: never;
+			cookie?: never;
+		};
+		get?: never;
+		put?: never;
+		/** @description Requires a signed-in session instead of an API token. */
+		post: operations['decline-invite'];
+		delete?: never;
+		options?: never;
+		head?: never;
+		patch?: never;
+		trace?: never;
+	};
 	'/api/invites/lookup': {
 		parameters: {
 			query?: never;
@@ -1806,7 +1823,7 @@ export interface components {
 			value: string;
 		};
 		CreateInviteInputBody: {
-			/** @description Invites this address, whose owner joins the next time they sign in with it verified; omit it for an invite link */
+			/** @description Invites this address, whose owner is asked to join the next time they sign in with it verified; omit it for an invite link */
 			email?: string;
 			/**
 			 * Format: int64
@@ -2021,6 +2038,8 @@ export interface components {
 		};
 		InvitePreviewOutputBody: {
 			alreadyMember: boolean;
+			/** @description Whether the invite was sent to the caller's address, rather than being a link */
+			byEmail: boolean;
 			expired: boolean;
 			/** Format: int64 */
 			expiresAt: number;
@@ -3987,6 +4006,37 @@ export interface operations {
 				content: {
 					'application/json': components['schemas']['WorkspaceDto'];
 				};
+			};
+			/** @description Error */
+			default: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/json': components['schemas']['Body'];
+				};
+			};
+		};
+	};
+	'decline-invite': {
+		parameters: {
+			query?: never;
+			header?: never;
+			path?: never;
+			cookie?: never;
+		};
+		requestBody: {
+			content: {
+				'application/json': components['schemas']['TokenInputBody'];
+			};
+		};
+		responses: {
+			/** @description No Content */
+			204: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content?: never;
 			};
 			/** @description Error */
 			default: {

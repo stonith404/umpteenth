@@ -288,13 +288,14 @@ func TestPasskeyAccountsSignUpThroughInviteLinks(t *testing.T) {
 	invite, err := ws.Invite(t.Context(), owner.WorkspaceID, owner.UserID, "", principal.RoleMember, time.Hour)
 	require.NoError(t, err)
 
-	// The newcomer lands in the invite's workspace without being an instance admin
+	// The newcomer gets a workspace of their own without being an instance admin, and the invite page asks before they join the other one
 	p, redirect, err := signUp(t, svc, newSoftAuthenticator(), SignUp{Name: "Joiner", Redirect: workspaces.InvitePath + invite.Token})
 	require.NoError(t, err)
-	require.Equal(t, owner.WorkspaceID, p.WorkspaceID)
-	require.Equal(t, principal.RoleMember, p.Role)
+	require.NotEqual(t, owner.WorkspaceID, p.WorkspaceID)
 	require.False(t, p.InstanceAdmin)
-	require.NotEqual(t, workspaces.InvitePath+invite.Token, redirect)
+	require.Equal(t, workspaces.InvitePath+invite.Token, redirect)
+	_, err = ws.AcceptInvite(t.Context(), invite.Token, p.UserID)
+	require.NoError(t, err)
 
 	// The link is used up, so it doesn't sign up anyone else
 	_, _, err = svc.BeginPasskeySignUp(t.Context(), SignUp{Name: "Another", Redirect: workspaces.InvitePath + invite.Token})

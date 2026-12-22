@@ -21,13 +21,15 @@
 	const workspaceService = new WorkspaceService();
 	const userService = new UserService();
 
-	// Signed-out visitors never get here: the root layout sends them to sign in first, which joins someone without a workspace right away and brings anyone else back here to confirm
+	// Signed-out visitors never get here: the root layout sends them to sign in first, which brings them back here to confirm
+	// A sign-in also opens this page for an invite to the address of whoever signed in, with the invite's ID in place of a link's token
 	const token = $derived(page.params.token!);
 
 	let preview = $state<InvitePreview | null>(null);
 	let problem = $state<{ title: string; message: string } | null>(null);
 
 	let accepting = $state(false);
+	let declining = $state(false);
 	let switchingAccount = $state(false);
 
 	// People with a work and a personal login need to know which one the invite would join
@@ -63,6 +65,18 @@
 		}
 		toast.success(`Joined ${result.data.name}`);
 		await enterWorkspace();
+	}
+
+	// An invite to the user's own address would come up at every sign-in, so turning it down removes it
+	async function decline() {
+		declining = true;
+		const result = await tryCatch(workspaceService.declineInvite(token));
+		if (result.error) {
+			declining = false;
+			apiErrorToast(result.error, 'Failed to decline the invite');
+			return;
+		}
+		await goto('/');
 	}
 
 	// Signs out and comes back to this invite after signing in with the account it was meant for
@@ -143,7 +157,11 @@
 				<Button size="lg" onclick={accept} isLoading={accepting}>
 					{preview.alreadyMember ? 'Open workspace' : 'Join workspace'}
 				</Button>
-				<Button href="/" variant="ghost">Not now</Button>
+				{#if preview.byEmail}
+					<Button variant="ghost" onclick={decline} isLoading={declining}>Decline</Button>
+				{:else}
+					<Button href="/" variant="ghost">Not now</Button>
+				{/if}
 			</div>
 			{#if signedInAs}
 				<p class="text-muted-foreground text-sm text-balance">

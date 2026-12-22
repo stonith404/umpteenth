@@ -235,34 +235,43 @@ func (q *Queries) GetAccess(ctx context.Context, arg GetAccessParams) (GetAccess
 	return i, err
 }
 
-const getInviteByTokenHash = `-- name: GetInviteByTokenHash :one
-SELECT i.id, i.workspace_id, i.role, i.expires_at, w.name AS workspace_name, u.name AS created_by_name, u.email AS created_by_email
+const getInvite = `-- name: GetInvite :one
+SELECT i.id, i.workspace_id, i.role, i.email, i.expires_at, w.name AS workspace_name, u.name AS created_by_name, u.email AS created_by_email
 FROM workspace_invites i
 JOIN workspaces w ON w.id = i.workspace_id
 LEFT JOIN users u ON u.id = i.created_by
-WHERE i.token_hash = $1 AND u.disabled_at IS NULL AND (u.is_admin OR EXISTS (
+WHERE (i.token_hash = $1 OR (i.id = $2 AND i.email = (SELECT LOWER(me.email) FROM users me WHERE me.id = $3 AND me.email_verified = TRUE)))
+AND u.disabled_at IS NULL AND (u.is_admin OR EXISTS (
  SELECT 1 FROM workspace_members m WHERE m.workspace_id = i.workspace_id AND m.user_id = u.id AND m.role IN ('admin', 'owner')
 ))
 `
 
-type GetInviteByTokenHashRow struct {
+type GetInviteParams struct {
+	TokenHash *string
+	ID        string
+	UserID    string
+}
+
+type GetInviteRow struct {
 	ID             string
 	WorkspaceID    string
 	Role           string
+	Email          *string
 	ExpiresAt      int64
 	WorkspaceName  string
 	CreatedByName  *string
 	CreatedByEmail *string
 }
 
-// unscoped: the token hash is what identifies the invite and its workspace
-func (q *Queries) GetInviteByTokenHash(ctx context.Context, tokenHash *string) (GetInviteByTokenHashRow, error) {
-	row := q.db.QueryRowContext(ctx, getInviteByTokenHash, tokenHash)
-	var i GetInviteByTokenHashRow
+// unscoped: the token of a link identifies the invite and its workspace, and an email invite goes by its ID, which only works for the verified address it was sent to
+func (q *Queries) GetInvite(ctx context.Context, arg GetInviteParams) (GetInviteRow, error) {
+	row := q.db.QueryRowContext(ctx, getInvite, arg.TokenHash, arg.ID, arg.UserID)
+	var i GetInviteRow
 	err := row.Scan(
 		&i.ID,
 		&i.WorkspaceID,
 		&i.Role,
+		&i.Email,
 		&i.ExpiresAt,
 		&i.WorkspaceName,
 		&i.CreatedByName,
@@ -314,48 +323,6 @@ func (q *Queries) GetWorkspace(ctx context.Context, id string) (Workspace, error
 	var i Workspace
 	err := row.Scan(&i.ID, &i.Name, &i.CreatedAt)
 	return i, err
-}
-
-const listEmailInvites = `-- name: ListEmailInvites :many
-SELECT i.id, i.workspace_id, i.role FROM workspace_invites i JOIN users u ON u.id = i.created_by
-WHERE i.email = $1 AND i.expires_at > $2 AND u.disabled_at IS NULL AND (u.is_admin OR EXISTS (
- SELECT 1 FROM workspace_members m WHERE m.workspace_id = i.workspace_id AND m.user_id = u.id AND m.role IN ('admin', 'owner')
-)) ORDER BY i.created_at, i.id
-`
-
-type ListEmailInvitesParams struct {
-	Email *string
-	Now   int64
-}
-
-type ListEmailInvitesRow struct {
-	ID          string
-	WorkspaceID string
-	Role        string
-}
-
-// unscoped: finds the invites to the user's verified address in every workspace
-func (q *Queries) ListEmailInvites(ctx context.Context, arg ListEmailInvitesParams) ([]ListEmailInvitesRow, error) {
-	rows, err := q.db.QueryContext(ctx, listEmailInvites, arg.Email, arg.Now)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	items := []ListEmailInvitesRow{}
-	for rows.Next() {
-		var i ListEmailInvitesRow
-		if err := rows.Scan(&i.ID, &i.WorkspaceID, &i.Role); err != nil {
-			return nil, err
-		}
-		items = append(items, i)
-	}
-	if err := rows.Close(); err != nil {
-		return nil, err
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	return items, nil
 }
 
 const listInvites = `-- name: ListInvites :many
@@ -453,6 +420,30 @@ UPDATE users SET last_login_at = last_login_at WHERE id = $1
 func (q *Queries) LockUser(ctx context.Context, id string) error {
 	_, err := q.db.ExecContext(ctx, lockUser, id)
 	return err
+}
+
+const nextEmailInvite = `-- name: NextEmailInvite :one
+SELECT i.id FROM workspace_invites i
+JOIN users me ON LOWER(me.email) = i.email AND me.email_verified = TRUE
+JOIN users u ON u.id = i.created_by
+WHERE me.id = $1 AND i.expires_at > $2
+AND NOT EXISTS (SELECT 1 FROM workspace_members joined WHERE joined.workspace_id = i.workspace_id AND joined.user_id = me.id)
+AND u.disabled_at IS NULL AND (u.is_admin OR EXISTS (
+ SELECT 1 FROM workspace_members m WHERE m.workspace_id = i.workspace_id AND m.user_id = u.id AND m.role IN ('admin', 'owner')
+)) ORDER BY i.created_at, i.id LIMIT 1
+`
+
+type NextEmailInviteParams struct {
+	UserID string
+	Now    int64
+}
+
+// unscoped: finds an invite to the user's verified address in any workspace they aren't in yet
+func (q *Queries) NextEmailInvite(ctx context.Context, arg NextEmailInviteParams) (string, error) {
+	row := q.db.QueryRowContext(ctx, nextEmailInvite, arg.UserID, arg.Now)
+	var id string
+	err := row.Scan(&id)
+	return id, err
 }
 
 const oldestMembership = `-- name: OldestMembership :one

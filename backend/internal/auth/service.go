@@ -171,12 +171,7 @@ func (s *Service) startLogin(ctx context.Context, user authdb.User, providerID, 
 		return http.Cookie{}, "", apperror.AccountDisabled()
 	}
 
-	// Only an address the provider vouched for may pick up invites sent to it
-	email := ""
-	if user.EmailVerified && user.Email != nil {
-		email = *user.Email
-	}
-	workspaceID, redirect, err := s.workspaces.ResolveLogin(ctx, workspaces.LoginInfo{UserID: user.ID, VerifiedEmail: email, Redirect: redirect})
+	workspaceID, redirect, err := s.workspaces.ResolveLogin(ctx, workspaces.LoginInfo{UserID: user.ID, Redirect: redirect})
 	if err != nil {
 		return http.Cookie{}, "", err
 	}

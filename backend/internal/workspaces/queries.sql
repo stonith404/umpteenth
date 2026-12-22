@@ -110,22 +110,27 @@ ORDER BY i.created_at DESC, i.id;
 -- name: DeleteInvite :execrows
 DELETE FROM workspace_invites WHERE workspace_id = sqlc.arg(workspace_id) AND id = sqlc.arg(id);
 
--- name: GetInviteByTokenHash :one
--- unscoped: the token hash is what identifies the invite and its workspace
-SELECT i.id, i.workspace_id, i.role, i.expires_at, w.name AS workspace_name, u.name AS created_by_name, u.email AS created_by_email
+-- name: GetInvite :one
+-- unscoped: the token of a link identifies the invite and its workspace, and an email invite goes by its ID, which only works for the verified address it was sent to
+SELECT i.id, i.workspace_id, i.role, i.email, i.expires_at, w.name AS workspace_name, u.name AS created_by_name, u.email AS created_by_email
 FROM workspace_invites i
 JOIN workspaces w ON w.id = i.workspace_id
 LEFT JOIN users u ON u.id = i.created_by
-WHERE i.token_hash = sqlc.arg(token_hash) AND u.disabled_at IS NULL AND (u.is_admin OR EXISTS (
+WHERE (i.token_hash = sqlc.arg(token_hash) OR (i.id = sqlc.arg(id) AND i.email = (SELECT LOWER(me.email) FROM users me WHERE me.id = sqlc.arg(user_id) AND me.email_verified = TRUE)))
+AND u.disabled_at IS NULL AND (u.is_admin OR EXISTS (
  SELECT 1 FROM workspace_members m WHERE m.workspace_id = i.workspace_id AND m.user_id = u.id AND m.role IN ('admin', 'owner')
 ));
 
--- name: ListEmailInvites :many
--- unscoped: finds the invites to the user's verified address in every workspace
-SELECT i.id, i.workspace_id, i.role FROM workspace_invites i JOIN users u ON u.id = i.created_by
-WHERE i.email = sqlc.arg(email) AND i.expires_at > sqlc.arg(now) AND u.disabled_at IS NULL AND (u.is_admin OR EXISTS (
+-- name: NextEmailInvite :one
+-- unscoped: finds an invite to the user's verified address in any workspace they aren't in yet
+SELECT i.id FROM workspace_invites i
+JOIN users me ON LOWER(me.email) = i.email AND me.email_verified = TRUE
+JOIN users u ON u.id = i.created_by
+WHERE me.id = sqlc.arg(user_id) AND i.expires_at > sqlc.arg(now)
+AND NOT EXISTS (SELECT 1 FROM workspace_members joined WHERE joined.workspace_id = i.workspace_id AND joined.user_id = me.id)
+AND u.disabled_at IS NULL AND (u.is_admin OR EXISTS (
  SELECT 1 FROM workspace_members m WHERE m.workspace_id = i.workspace_id AND m.user_id = u.id AND m.role IN ('admin', 'owner')
-)) ORDER BY i.created_at, i.id;
+)) ORDER BY i.created_at, i.id LIMIT 1;
 
 -- name: RevokeMemberInvites :exec
 DELETE FROM workspace_invites WHERE workspace_id = sqlc.arg(workspace_id) AND created_by = sqlc.arg(user_id);

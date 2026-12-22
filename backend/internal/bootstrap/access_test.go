@@ -33,7 +33,7 @@ var operationAccess = map[string]httpserver.Access{
 	"update-my-profile": anyWorkspace, "list-my-passkeys": anyWorkspace, "begin-add-passkey": anyWorkspace, "add-passkey": anyWorkspace,
 	"rename-passkey": anyWorkspace, "delete-passkey": anyWorkspace,
 	"list-my-workspaces": session, "create-workspace": anyWorkspace, "switch-workspace": anyWorkspace,
-	"lookup-invite": anyWorkspace, "accept-invite": anyWorkspace, "leave-workspace": session,
+	"lookup-invite": anyWorkspace, "accept-invite": anyWorkspace, "decline-invite": anyWorkspace, "leave-workspace": session,
 
 	// The workspace itself, its members and invites
 	"get-workspace": anyone, "update-workspace": adminSession, "delete-workspace": ownerSession, "transfer-workspace": ownerSession,

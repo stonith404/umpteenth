@@ -612,7 +612,7 @@
 				"additionalProperties": false,
 				"properties": {
 					"email": {
-						"description": "Invites this address, whose owner joins the next time they sign in with it verified; omit it for an invite link",
+						"description": "Invites this address, whose owner is asked to join the next time they sign in with it verified; omit it for an invite link",
 						"maxLength": 320,
 						"type": "string"
 					},
@@ -1216,6 +1216,10 @@
 					"alreadyMember": {
 						"type": "boolean"
 					},
+					"byEmail": {
+						"description": "Whether the invite was sent to the caller's address, rather than being a link",
+						"type": "boolean"
+					},
 					"expired": {
 						"type": "boolean"
 					},
@@ -1234,7 +1238,15 @@
 						"type": "string"
 					}
 				},
-				"required": ["workspaceName", "role", "invitedBy", "expiresAt", "expired", "alreadyMember"],
+				"required": [
+					"workspaceName",
+					"role",
+					"invitedBy",
+					"expiresAt",
+					"expired",
+					"alreadyMember",
+					"byEmail"
+				],
 				"type": "object"
 			},
 			"JobCost": {
@@ -5682,6 +5694,38 @@
 								}
 							}
 						}
+					},
+					"default": {
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/Body"
+								}
+							}
+						},
+						"description": "Error"
+					}
+				},
+				"tags": ["Workspace members"]
+			}
+		},
+		"/api/invites/decline": {
+			"post": {
+				"description": "Requires a signed-in session instead of an API token.",
+				"operationId": "decline-invite",
+				"requestBody": {
+					"content": {
+						"application/json": {
+							"schema": {
+								"$ref": "#/components/schemas/TokenInputBody"
+							}
+						}
+					},
+					"required": true
+				},
+				"responses": {
+					"204": {
+						"description": "No Content"
 					},
 					"default": {
 						"content": {

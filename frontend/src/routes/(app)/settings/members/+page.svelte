@@ -176,7 +176,7 @@
 		openConfirmDialog({
 			title: 'Revoke invite',
 			message: invite.email
-				? `${invite.email} won't join when they next sign in.`
+				? `${invite.email} won't be asked to join when they next sign in.`
 				: 'The link stops working right away.',
 			confirm: {
 				label: 'Revoke',

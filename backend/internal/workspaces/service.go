@@ -15,7 +15,7 @@ import (
 	"github.com/stonith404/umpteenth/backend/internal/workspaces/workspacesdb"
 )
 
-// InvitePath is the page an invite link opens, followed by the invite's token
+// InvitePath is the page that asks someone whether to accept an invite, followed by the token of an invite link or the ID of an email invite
 const InvitePath = "/invite/"
 
 // maxNameLength bounds workspace names, which the API also checks on input
@@ -29,15 +29,13 @@ func errDisabled() error {
 // LoginInfo is who just signed in
 type LoginInfo struct {
 	UserID string
-	// VerifiedEmail is the user's email address when their sign-in provider vouched for it, which is what matches email invites
-	VerifiedEmail string
 	// Redirect is where the login returns to, which is the invite page when the login started from an invite link
 	Redirect string
 }
 
 // ResolveLogin picks the workspace a sign-in lands in and returns where the browser goes next
-// With workspaces turned on it first accepts the invites the sign-in brings along, and a user left without any workspace gets a personal one
-// Someone who has a workspace already stays in it, and an invite link they started the sign-in from waits for them to confirm it on the invite page
+// With workspaces turned on a user without any workspace gets a personal one, and an invite waiting for their email address opens the invite page
+// Nobody joins a workspace without confirming it there, since anyone can invite any address or start a sign-in with an invite link in someone's browser, and people would enter their keys into a workspace that isn't theirs
 func (m *Module) ResolveLogin(ctx context.Context, info LoginInfo) (workspaceID, redirect string, err error) {
 	redirect = info.Redirect
 
@@ -55,59 +53,24 @@ func (m *Module) ResolveLogin(ctx context.Context, info LoginInfo) (workspaceID,
 	var created string
 	err = m.db.InTx(ctx, func(tx *database.Tx) error {
 		q := workspacesdb.New(tx)
-		now := database.Now()
 
 		// Concurrent sign-ins of the same user take turns, so they can't both create a personal workspace
 		err := q.LockUser(ctx, info.UserID)
 		if err != nil {
 			return err
 		}
-
-		// Only a user without a workspace yet lands in the one an invite joins, since any page can start a sign-in with an invite link in the browser of someone who is signed in already
-		count, err := q.CountUserMemberships(ctx, info.UserID)
-		if err != nil {
+		workspaceID, created, err = landing(ctx, q, info.UserID)
+		if err != nil || strings.HasPrefix(redirect, InvitePath) {
 			return err
 		}
-		newcomer := count == 0
 
-		// Invites to the user's verified address join them right away, and one sent to someone who is a member already is used up as well
-		joined := ""
-		if info.VerifiedEmail != "" {
-			email := normalizeEmail(info.VerifiedEmail)
-			invites, err := q.ListEmailInvites(ctx, workspacesdb.ListEmailInvitesParams{Email: &email, Now: now})
-			if err != nil {
-				return err
-			}
-			for _, inv := range invites {
-				n, err := q.AddMember(ctx, workspacesdb.AddMemberParams{WorkspaceID: inv.WorkspaceID, UserID: info.UserID, Role: inv.Role, CreatedAt: now})
-				if err != nil {
-					return err
-				}
-				_, err = q.DeleteInvite(ctx, workspacesdb.DeleteInviteParams{WorkspaceID: inv.WorkspaceID, ID: inv.ID})
-				if err != nil {
-					return err
-				}
-				if n > 0 && newcomer {
-					joined = inv.WorkspaceID
-				}
-			}
+		invite, err := q.NextEmailInvite(ctx, workspacesdb.NextEmailInviteParams{UserID: info.UserID, Now: database.Now()})
+		if err == nil {
+			redirect = InvitePath + invite
+		} else if !database.IsNotFound(err) {
+			return err
 		}
-
-		// A newcomer's login that started from an invite link accepts it and goes to the workspace instead of back to the invite page
-		// Anyone else goes back to the invite page, which asks before they join, and so does an unknown or expired invite, whose page explains what went wrong
-		if token, ok := strings.CutPrefix(info.Redirect, InvitePath); ok && token != "" && newcomer {
-			wid, err := accept(ctx, q, token, info.UserID, now)
-			switch {
-			case err == nil:
-				joined, redirect = wid, "/"
-			case apperror.IsCode(err, apperror.CodeNotFound), apperror.IsCode(err, apperror.CodeConflict):
-			default:
-				return err
-			}
-		}
-
-		workspaceID, created, err = landing(ctx, q, info.UserID, joined, now)
-		return err
+		return nil
 	})
 	if err != nil {
 		return "", "", fmt.Errorf("failed to pick the workspace to sign in to: %w", err)
@@ -126,7 +89,7 @@ func (m *Module) relocate(ctx context.Context, userID string) (string, error) {
 		if err != nil {
 			return err
 		}
-		workspaceID, created, err = landing(ctx, q, userID, "", database.Now())
+		workspaceID, created, err = landing(ctx, q, userID)
 		return err
 	})
 	if err != nil {
@@ -153,21 +116,22 @@ func joinDefault(ctx context.Context, q *workspacesdb.Queries, userID string) er
 	return q.SetLastWorkspace(ctx, workspacesdb.SetLastWorkspaceParams{ID: userID, WorkspaceID: new(DefaultID)})
 }
 
-// landing picks the workspace a user lands in: the one they just joined, else the one they were in last, else their oldest
+// landing picks the workspace a user lands in: the one they were in last, else their oldest
 // A user without any workspace claims a default workspace nobody owns yet, which is how a fresh instance gets its owner, or otherwise gets a personal workspace, whose ID it returns as created
-func landing(ctx context.Context, q *workspacesdb.Queries, userID, joined string, now int64) (workspaceID, created string, err error) {
+func landing(ctx context.Context, q *workspacesdb.Queries, userID string) (workspaceID, created string, err error) {
 	// Make sure the user has a workspace at all
 	count, err := q.CountUserMemberships(ctx, userID)
 	if err != nil {
 		return "", "", err
 	}
 	if count == 0 {
+		now := database.Now()
 		n, err := q.ClaimOwnerless(ctx, workspacesdb.ClaimOwnerlessParams{WorkspaceID: DefaultID, UserID: userID, CreatedAt: now})
 		if err != nil {
 			return "", "", err
 		}
 		if n > 0 {
-			joined = DefaultID
+			workspaceID = DefaultID
 		} else {
 			user, err := q.GetLoginUser(ctx, userID)
 			if err != nil {
@@ -182,12 +146,11 @@ func landing(ctx context.Context, q *workspacesdb.Queries, userID, joined string
 			if err != nil {
 				return "", "", err
 			}
-			joined = created
+			workspaceID = created
 		}
 	}
 
-	// Prefer the workspace just joined, then the last one the user is still a member of, then the oldest
-	workspaceID = joined
+	// Prefer the last workspace the user is still a member of, then the oldest
 	if workspaceID == "" {
 		user, err := q.GetLoginUser(ctx, userID)
 		if err != nil {
@@ -545,19 +508,30 @@ type InvitePreview struct {
 	ExpiresAt     int64
 	Expired       bool
 	AlreadyMember bool
+	// ByEmail tells an email invite, which can be declined, from a link that may be meant for someone else
+	ByEmail bool
 }
 
-// LookupInvite shows what an invite link offers to the user who opened it
+// getInvite loads the invite a token stands for, which for an email invite is its ID and only works for the user it was sent to
+func getInvite(ctx context.Context, q *workspacesdb.Queries, token, userID string) (workspacesdb.GetInviteRow, error) {
+	hash := crypto.HashToken(token)
+	inv, err := q.GetInvite(ctx, workspacesdb.GetInviteParams{TokenHash: &hash, ID: token, UserID: userID})
+	if database.IsNotFound(err) {
+		return workspacesdb.GetInviteRow{}, apperror.NotFound("Invite")
+	} else if err != nil {
+		return workspacesdb.GetInviteRow{}, fmt.Errorf("failed to load invite: %w", err)
+	}
+	return inv, nil
+}
+
+// LookupInvite shows what an invite offers to the user who opened it
 func (m *Module) LookupInvite(ctx context.Context, token, userID string) (InvitePreview, error) {
 	if !m.enabled {
 		return InvitePreview{}, errDisabled()
 	}
-	hash := crypto.HashToken(token)
-	inv, err := m.queries.GetInviteByTokenHash(ctx, &hash)
-	if database.IsNotFound(err) {
-		return InvitePreview{}, apperror.NotFound("Invite")
-	} else if err != nil {
-		return InvitePreview{}, fmt.Errorf("failed to load invite: %w", err)
+	inv, err := getInvite(ctx, m.queries, token, userID)
+	if err != nil {
+		return InvitePreview{}, err
 	}
 
 	_, err = m.queries.GetMemberRole(ctx, workspacesdb.GetMemberRoleParams{WorkspaceID: inv.WorkspaceID, UserID: userID})
@@ -575,6 +549,7 @@ func (m *Module) LookupInvite(ctx context.Context, token, userID string) (Invite
 		ExpiresAt:     inv.ExpiresAt,
 		Expired:       inv.ExpiresAt <= database.Now(),
 		AlreadyMember: err == nil,
+		ByEmail:       inv.Email != nil,
 	}, nil
 }
 
@@ -583,12 +558,9 @@ func (m *Module) CheckInvite(ctx context.Context, token string) error {
 	if !m.enabled {
 		return errDisabled()
 	}
-	hash := crypto.HashToken(token)
-	inv, err := m.queries.GetInviteByTokenHash(ctx, &hash)
-	if database.IsNotFound(err) {
-		return apperror.NotFound("Invite")
-	} else if err != nil {
-		return fmt.Errorf("failed to load invite: %w", err)
+	inv, err := getInvite(ctx, m.queries, token, "")
+	if err != nil {
+		return err
 	}
 	if inv.ExpiresAt <= database.Now() {
 		return apperror.Conflict("This invite has expired, ask for a new one")
@@ -596,7 +568,8 @@ func (m *Module) CheckInvite(ctx context.Context, token string) error {
 	return nil
 }
 
-// AcceptInvite joins the user to the workspace of an invite link and returns the workspace
+// AcceptInvite joins the user to the workspace of an invite and returns the workspace
+// The invite is used up unless the user was a member already, so a link can still reach the person it was meant for
 func (m *Module) AcceptInvite(ctx context.Context, token, userID string) (string, error) {
 	if !m.enabled {
 		return "", errDisabled()
@@ -604,49 +577,46 @@ func (m *Module) AcceptInvite(ctx context.Context, token, userID string) (string
 	var workspaceID string
 	err := m.db.InTx(ctx, func(tx *database.Tx) error {
 		q := workspacesdb.New(tx)
-		var err error
-		workspaceID, err = accept(ctx, q, token, userID, database.Now())
+		inv, err := getInvite(ctx, q, token, userID)
 		if err != nil {
 			return err
+		}
+		now := database.Now()
+		if inv.ExpiresAt <= now {
+			return apperror.Conflict("This invite has expired, ask for a new one")
+		}
+		workspaceID = inv.WorkspaceID
+
+		_, err = q.GetMemberRole(ctx, workspacesdb.GetMemberRoleParams{WorkspaceID: workspaceID, UserID: userID})
+		if err != nil && !database.IsNotFound(err) {
+			return fmt.Errorf("failed to load membership: %w", err)
+		}
+		if err != nil {
+			// The invite is used up before anyone joins with it, and only the acceptance whose delete removed it may join, since others may have read it at the same time
+			n, err := q.DeleteInvite(ctx, workspacesdb.DeleteInviteParams{WorkspaceID: workspaceID, ID: inv.ID})
+			if err != nil {
+				return fmt.Errorf("failed to use up invite: %w", err)
+			}
+			if n == 0 {
+				return apperror.NotFound("Invite")
+			}
+			_, err = q.AddMember(ctx, workspacesdb.AddMemberParams{WorkspaceID: workspaceID, UserID: userID, Role: inv.Role, CreatedAt: now})
+			if err != nil {
+				return fmt.Errorf("failed to join workspace: %w", err)
+			}
 		}
 		return q.SetLastWorkspace(ctx, workspacesdb.SetLastWorkspaceParams{ID: userID, WorkspaceID: &workspaceID})
 	})
 	return workspaceID, err
 }
 
-// accept joins the user to the workspace of an invite link
-// The link is used up unless the user was a member already, so it can still reach the person it was meant for
-func accept(ctx context.Context, q *workspacesdb.Queries, token, userID string, now int64) (string, error) {
-	hash := crypto.HashToken(token)
-	inv, err := q.GetInviteByTokenHash(ctx, &hash)
-	if database.IsNotFound(err) {
-		return "", apperror.NotFound("Invite")
-	} else if err != nil {
-		return "", fmt.Errorf("failed to load invite: %w", err)
-	}
-	if inv.ExpiresAt <= now {
-		return "", apperror.Conflict("This invite has expired, ask for a new one")
-	}
-	_, err = q.GetMemberRole(ctx, workspacesdb.GetMemberRoleParams{WorkspaceID: inv.WorkspaceID, UserID: userID})
-	if err == nil {
-		return inv.WorkspaceID, nil
-	} else if !database.IsNotFound(err) {
-		return "", fmt.Errorf("failed to load membership: %w", err)
-	}
-
-	// The link is used up before anyone joins with it, and only the acceptance whose delete removed it may join, since others may have read it at the same time
-	n, err := q.DeleteInvite(ctx, workspacesdb.DeleteInviteParams{WorkspaceID: inv.WorkspaceID, ID: inv.ID})
+// DeclineInvite removes an invite its receiver doesn't want, which would otherwise come up again at every sign-in until it expires
+func (m *Module) DeclineInvite(ctx context.Context, token, userID string) error {
+	inv, err := getInvite(ctx, m.queries, token, userID)
 	if err != nil {
-		return "", fmt.Errorf("failed to use up invite: %w", err)
+		return err
 	}
-	if n == 0 {
-		return "", apperror.NotFound("Invite")
-	}
-	_, err = q.AddMember(ctx, workspacesdb.AddMemberParams{WorkspaceID: inv.WorkspaceID, UserID: userID, Role: inv.Role, CreatedAt: now})
-	if err != nil {
-		return "", fmt.Errorf("failed to join workspace: %w", err)
-	}
-	return inv.WorkspaceID, nil
+	return m.DeleteInvite(ctx, inv.WorkspaceID, inv.ID)
 }
 
 // normalizeEmail makes addresses comparable, since providers and people differ in how they capitalize them

@@ -1,7 +1,8 @@
 import { expect, test, type Page } from '@playwright/test';
-import authUtil from '../utils/auth.util';
+import authUtil, { accounts } from '../utils/auth.util';
 import { cleanupBackend } from '../utils/cleanup.util';
 import runUtil from '../utils/run.util';
+import { joinWorkspace } from '../utils/workspace.util';
 
 // These specs need several workspaces, so they only run against a backend with workspaces turned on
 test.beforeEach(async ({ page }) => {
@@ -97,20 +98,24 @@ test('Someone joins through an invite link, which only works once', async ({
 	await expect(page.getByRole('table', { name: 'Pending invites' })).toBeHidden();
 });
 
-test('A sign-in from an invite link joins right away without a personal workspace', async ({
-	page
-}) => {
+test('A first sign-in from an invite link asks before joining', async ({ page }) => {
 	const invitePath = await createInviteLink(page, 'Admin');
 
+	// Whoever sent the link could have picked the address, so signing in alone joins nothing
 	const login = await authUtil.signInAs(page, {
 		subject: 'dana',
 		email: 'dana@example.com',
 		name: 'Dana',
 		redirect: invitePath
 	});
-	expect(login.redirect).toBe('/');
+	expect(login.redirect).toBe(invitePath);
 	const workspaces = await (await page.request.get('/api/workspaces')).json();
-	expect(workspaces).toEqual([expect.objectContaining({ name: 'Default', role: 'admin' })]);
+	expect(workspaces).toEqual([expect.objectContaining({ name: "Dana's workspace" })]);
+
+	await page.goto(invitePath);
+	await page.getByRole('button', { name: 'Join workspace' }).click();
+	await expect(switcher(page)).toContainText('Default');
+	await expect(switcher(page)).toContainText('Admin');
 });
 
 test('An email invite waits for a sign-in with the verified address', async ({
@@ -124,7 +129,9 @@ test('An email invite waits for a sign-in with the verified address', async ({
 	await dialog.getByRole('combobox', { name: 'Role', exact: true }).click();
 	await page.getByRole('option', { name: 'Admin' }).click();
 	await dialog.getByRole('button', { name: 'Invite' }).click();
-	await expect(page.getByText('carol@example.com joins the next time they sign in')).toBeVisible();
+	await expect(
+		page.getByText('carol@example.com is asked to join the next time they sign in')
+	).toBeVisible();
 	await expect(page.getByRole('table', { name: 'Pending invites' })).toContainText(
 		'carol@example.com'
 	);
@@ -139,13 +146,15 @@ test('An email invite waits for a sign-in with the verified address', async ({
 	await impostor.goto('/');
 	await expect(switcher(impostor)).toContainText("Impostor's workspace");
 
-	// Carol signs in with the verified address and lands in the workspace as an admin
-	const carol = await authUtil.pageAs(browser, testInfo, {
-		subject: 'carol',
-		email: 'Carol@Example.com',
-		name: 'Carol Danvers'
+	// Carol signs in with the verified address and is asked to join, which makes her an admin
+	const carol = await authUtil.pageAs(browser, testInfo, accounts.carol);
+	const { redirect } = await authUtil.signInAs(carol, {
+		...accounts.carol,
+		email: 'Carol@Example.com'
 	});
-	await carol.goto('/');
+	expect(redirect).toMatch(/^\/invite\//);
+	await carol.goto(redirect);
+	await carol.getByRole('button', { name: 'Join workspace' }).click();
 	await expect(switcher(carol)).toContainText('Default');
 	await expect(switcher(carol)).toContainText('Admin');
 });
@@ -154,13 +163,7 @@ test('Members can look at the settings but only admins change them', async ({
 	page,
 	browser
 }, testInfo) => {
-	const invitePath = await createInviteLink(page);
-	const bob = await authUtil.pageAs(browser, testInfo, {
-		subject: 'bob',
-		email: 'bob@example.com',
-		name: 'Bob Builder',
-		redirect: invitePath
-	});
+	const bob = await joinWorkspace(browser, testInfo, page, accounts.bob);
 
 	// Bob, a member, reads the providers but has nothing to change them with
 	await bob.goto('/settings/providers');
@@ -183,13 +186,7 @@ test('Members can look at the settings but only admins change them', async ({
 test('Only admins delete runs', async ({ page, browser }, testInfo) => {
 	const job = await runUtil.createJob(page.request, 'Shared job');
 	const { runId } = await runUtil.runScripted(page.request, job.id, [runUtil.finish('Done')]);
-	const invitePath = await createInviteLink(page);
-	const bob = await authUtil.pageAs(browser, testInfo, {
-		subject: 'bob',
-		email: 'bob@example.com',
-		name: 'Bob Builder',
-		redirect: invitePath
-	});
+	const bob = await joinWorkspace(browser, testInfo, page, accounts.bob);
 
 	// Bob, a member, sees the run without a way to delete it, and the API refuses him
 	await bob.goto('/runs');
@@ -210,16 +207,10 @@ test('The owner hands over the workspace and can leave it then', async ({
 	page,
 	browser
 }, testInfo) => {
-	const invitePath = await createInviteLink(page);
-	await authUtil.pageAs(browser, testInfo, {
-		subject: 'bob',
-		email: 'bob@example.com',
-		name: 'Bob Builder',
-		redirect: invitePath
-	});
+	await joinWorkspace(browser, testInfo, page, accounts.bob);
 
 	// Only a handover makes someone else the owner
-	await page.reload();
+	await page.goto('/settings/members');
 	await page.getByRole('button', { name: 'Actions for Bob Builder' }).click();
 	await page.getByRole('menuitem', { name: 'Make owner' }).click();
 	await page.getByRole('alertdialog').getByRole('button', { name: 'Hand over ownership' }).click();

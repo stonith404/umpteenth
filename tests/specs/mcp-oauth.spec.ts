@@ -1,9 +1,10 @@
 import { expect, test as base, type Page } from '@playwright/test';
-import authUtil from '../utils/auth.util';
+import authUtil, { accounts } from '../utils/auth.util';
 import { cleanupBackend } from '../utils/cleanup.util';
 import { mcpToolName } from '../utils/mcp.util';
 import { startFakeOAuthMcp, type FakeOAuthMcp } from '../utils/oauth-mcp.util';
 import runUtil from '../utils/run.util';
+import { joinWorkspace } from '../utils/workspace.util';
 
 // Every test gets its own fake MCP server with its authorization server
 const test = base.extend<{ fake: FakeOAuthMcp }>({
@@ -257,18 +258,8 @@ test('A login callback opened by another member is refused without using up the 
 	browser,
 	fake
 }, testInfo) => {
-	// Bob is a member of the same workspace, which takes an invite when people have workspaces of their own
-	if (await authUtil.workspacesEnabled(page)) {
-		const invite = await page.request.post('/api/workspace/invites', {
-			data: { email: 'bob@example.com', role: 'member', expiresInDays: 1 }
-		});
-		expect(invite.ok()).toBeTruthy();
-	}
-	const bob = await authUtil.pageAs(browser, testInfo, {
-		subject: 'bob',
-		email: 'bob@example.com',
-		name: 'Bob Builder'
-	});
+	// Bob is a member of the same workspace
+	const bob = await joinWorkspace(browser, testInfo, page, accounts.bob);
 	expect(await workspaceOf(bob)).toBe(await workspaceOf(page));
 
 	// The login is started in this browser, and its callback URL ends up in Bob's

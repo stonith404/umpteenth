@@ -19,7 +19,7 @@ workspaces:
 ```
 
 The sidebar then shows the workspace switcher in its top row next to the logo, and admins rename a workspace in the **Workspace** card under **Settings → General**.
-Someone who signs in without an invite gets a workspace of their own, named after them, such as **Ada Lovelace's workspace**, while an invite takes them straight to the workspace that invited them.
+Everyone who signs in for the first time gets a workspace of their own, named after them, such as **Ada Lovelace's workspace**.
 Every workspace starts without providers, so its admins add their own under [**Settings → Providers & models**](../models/).
 
 Turning the option off again signs out everyone whose session is in another workspace, and their next sign-in lands in **Default**.
@@ -41,15 +41,16 @@ With workspaces on, admins invite people under **Settings → Members** with **I
 The **Invite to workspace** dialog offers two kinds of invite:
 
 - **By email**: enter an **Email** and click **Invite**.
-  The person joins the next time they sign in with that address, even if they have an account already, so an invite never reveals who has one.
+  Umpteenth asks the person to join the next time they sign in with that address, even if they have an account already, so an invite never reveals who has one.
 - **Invite link**: click **Create link**.
   Umpteenth shows the link once, and it works for whoever joins with it first.
 
 For either kind, pick the **Role**, **Member** or **Admin**, and under **Expires after** how long the invite lasts: 1, 7 or 30 days.
 Email invites match only an address that your [sign-in provider](../../deployment/sign-in/) verifies or an instance admin entered for a passkey account, so send a link to anyone else.
 
-The link opens a page with the workspace's name, the role and who invited you, and **Join workspace** accepts it.
-Someone who has never signed in before joins as part of their first sign-in, and someone without any account can [create a passkey account](../../deployment/sign-in/#add-people) from the link.
+Either kind opens a page with the workspace's name, the role and who invited you, and nobody joins before clicking **Join workspace** there.
+**Decline** removes an email invite, which otherwise comes up at every sign-in until it expires.
+Someone without an account can [create a passkey account](../../deployment/sign-in/#add-people) from a link.
 
 **Pending invites** on the same page lists the open invites, and **Revoke** in an invite's **⋯** menu withdraws one.
 Both kinds of invite require their creator to remain an active workspace admin or instance admin.

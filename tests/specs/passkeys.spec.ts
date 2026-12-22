@@ -102,7 +102,8 @@ test('Someone with an invite link creates a passkey account and joins the worksp
 	await newcomer.getByLabel('Name').fill('Nora Newcomer');
 	await newcomer.getByRole('button', { name: 'Create account with a passkey' }).click();
 
-	// They land in the invite's workspace as a member, not as an instance admin
+	// The new account comes back to the invite, and joining lands in its workspace as a member, not as an instance admin
+	await newcomer.getByRole('button', { name: 'Join workspace' }).click();
 	await expect(workspaceSwitcher(newcomer)).toContainText('Member');
 	await expect(newcomer.getByRole('button', { name: 'Admin', exact: true })).toBeHidden();
 	await context.close();

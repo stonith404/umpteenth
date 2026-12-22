@@ -49,9 +49,9 @@ func seedUser(t *testing.T, db *database.DB, name, email string) string {
 	return id
 }
 
-func signIn(t *testing.T, m *Module, userID, email, redirect string) (string, string) {
+func signIn(t *testing.T, m *Module, userID, redirect string) (string, string) {
 	t.Helper()
-	wid, next, err := m.ResolveLogin(t.Context(), LoginInfo{UserID: userID, VerifiedEmail: email, Redirect: redirect})
+	wid, next, err := m.ResolveLogin(t.Context(), LoginInfo{UserID: userID, Redirect: redirect})
 	require.NoError(t, err)
 	return wid, next
 }
@@ -74,10 +74,10 @@ func TestWithWorkspacesOffEveryoneSharesTheDefaultWorkspace(t *testing.T) {
 	second := seedUser(t, db, "Second", "second@example.com")
 
 	// The first user to sign in owns the workspace and everyone after joins as a member
-	wid, redirect := signIn(t, m, first, "", "/jobs")
+	wid, redirect := signIn(t, m, first, "/jobs")
 	require.Equal(t, DefaultID, wid)
 	require.Equal(t, "/jobs", redirect)
-	wid, _ = signIn(t, m, second, "", "/")
+	wid, _ = signIn(t, m, second, "/")
 	require.Equal(t, DefaultID, wid)
 	require.Equal(t, principal.RoleOwner, roleOf(t, m, DefaultID, first))
 	require.Equal(t, principal.RoleMember, roleOf(t, m, DefaultID, second))
@@ -85,7 +85,7 @@ func TestWithWorkspacesOffEveryoneSharesTheDefaultWorkspace(t *testing.T) {
 
 	// Signing in again keeps the role an admin gave
 	require.NoError(t, m.SetRole(t.Context(), DefaultID, second, principal.RoleAdmin))
-	signIn(t, m, second, "", "/")
+	signIn(t, m, second, "/")
 	require.Equal(t, principal.RoleAdmin, roleOf(t, m, DefaultID, second))
 
 	// Everything that needs a second workspace is refused, and sessions naming another workspace no longer work
@@ -108,12 +108,12 @@ func TestTheFirstUserOwnsAFreshInstanceAndEveryoneElseGetsAPersonalWorkspace(t *
 	second := seedUser(t, db, "Ada Lovelace", "ada@example.com")
 
 	// The default workspace of a fresh instance goes to its first user, and was seeded at start already
-	wid, _ := signIn(t, m, first, "", "/")
+	wid, _ := signIn(t, m, first, "/")
 	require.Equal(t, DefaultID, wid)
 	require.Equal(t, principal.RoleOwner, roleOf(t, m, DefaultID, first))
 
 	// The next user gets a workspace of their own, which is seeded now
-	wid, _ = signIn(t, m, second, "", "/")
+	wid, _ = signIn(t, m, second, "/")
 	require.NotEqual(t, DefaultID, wid)
 	require.Equal(t, principal.RoleOwner, roleOf(t, m, wid, second))
 	ws, err := m.Get(t.Context(), wid)
@@ -124,7 +124,7 @@ func TestTheFirstUserOwnsAFreshInstanceAndEveryoneElseGetsAPersonalWorkspace(t *
 	requireCode(t, err, apperror.CodeNotSignedIn)
 
 	// Signing in again lands in the same workspace instead of creating another
-	again, _ := signIn(t, m, second, "", "/")
+	again, _ := signIn(t, m, second, "/")
 	require.Equal(t, wid, again)
 	require.Len(t, *seeded, 1)
 }
@@ -132,7 +132,7 @@ func TestTheFirstUserOwnsAFreshInstanceAndEveryoneElseGetsAPersonalWorkspace(t *
 func TestTheDefaultWorkspaceOnlyComesBackWithWorkspacesOff(t *testing.T) {
 	m, db, _ := newTestModule(t, true)
 	owner := seedUser(t, db, "Owner", "owner@example.com")
-	signIn(t, m, owner, "", "/")
+	signIn(t, m, owner, "/")
 	_, err := m.Create(t.Context(), owner, "Other")
 	require.NoError(t, err)
 	require.NoError(t, m.Delete(t.Context(), DefaultID))
@@ -200,79 +200,88 @@ func TestConcurrentFirstSignInsLeaveOneOwner(t *testing.T) {
 	require.EqualValues(t, len(users), workspaces)
 }
 
-func TestEmailInvitesWaitForAVerifiedSignIn(t *testing.T) {
-	m, db, seeded := newTestModule(t, true)
-	owner := seedUser(t, db, "Owner", "owner@example.com")
-	signIn(t, m, owner, "", "/")
-
-	// An address nobody signed in with yet waits, and inviting it again refreshes the invite
-	_, err := m.Invite(t.Context(), DefaultID, owner, "New@Example.com ", principal.RoleMember, time.Hour)
-	require.NoError(t, err)
-	_, err = m.Invite(t.Context(), DefaultID, owner, "new@example.com", principal.RoleAdmin, time.Hour)
-	require.NoError(t, err)
-	invites, err := m.queries.ListInvites(t.Context(), DefaultID)
-	require.NoError(t, err)
-	require.Len(t, invites, 1)
-
-	// Someone whose provider didn't vouch for the address can't pick it up, and gets a personal workspace instead
-	impostor := seedUser(t, db, "Impostor", "new@example.com")
-	wid, _ := signIn(t, m, impostor, "", "/")
-	require.NotEqual(t, DefaultID, wid)
-
-	// A verified sign-in with the address joins with the invite's role, lands there, and needs no personal workspace
-	invited := seedUser(t, db, "Invited", "other@example.com")
-	seededBefore := len(*seeded)
-	wid, _ = signIn(t, m, invited, "NEW@example.com", "/")
-	require.Equal(t, DefaultID, wid)
-	require.Equal(t, principal.RoleAdmin, roleOf(t, m, DefaultID, invited))
-	require.Len(t, *seeded, seededBefore)
-	invites, err = m.queries.ListInvites(t.Context(), DefaultID)
-	require.NoError(t, err)
-	require.Empty(t, invites)
-
-	// An expired invite is ignored
-	_, err = m.Invite(t.Context(), DefaultID, owner, "late@example.com", principal.RoleMember, time.Hour)
-	require.NoError(t, err)
-	testutil.Exec(t, db, "UPDATE workspace_invites SET expires_at = $1", database.Now()-1)
-	late := seedUser(t, db, "Late", "late@example.com")
-	wid, _ = signIn(t, m, late, "late@example.com", "/")
-	require.NotEqual(t, DefaultID, wid)
-}
-
-func TestInvitingAnAddressWithAnAccountWaitsForItsNextSignIn(t *testing.T) {
+func TestEmailInvitesWaitUntilTheirReceiverConfirms(t *testing.T) {
 	m, db, _ := newTestModule(t, true)
 	owner := seedUser(t, db, "Owner", "owner@example.com")
-	signIn(t, m, owner, "", "/")
-	known := seedUser(t, db, "Known", "known@example.com")
-	home, _ := signIn(t, m, known, "known@example.com", "/")
+	signIn(t, m, owner, "/")
 
-	// Inviting someone with an account answers like inviting an address nobody has, so it can't tell who has one, and adds nobody yet
-	res, err := m.Invite(t.Context(), DefaultID, owner, "KNOWN@example.com", principal.RoleMember, time.Hour)
+	// Inviting an address again refreshes the invite, and answers the same for an address someone has an account with
+	invited := seedUser(t, db, "Invited", "New@example.com")
+	home, _ := signIn(t, m, invited, "/")
+	_, err := m.Invite(t.Context(), DefaultID, owner, "New@Example.com ", principal.RoleMember, time.Hour)
+	require.NoError(t, err)
+	res, err := m.Invite(t.Context(), DefaultID, owner, "new@example.com", principal.RoleAdmin, time.Hour)
 	require.NoError(t, err)
 	unknown, err := m.Invite(t.Context(), DefaultID, owner, "unknown@example.com", principal.RoleMember, time.Hour)
 	require.NoError(t, err)
 	require.Equal(t, unknown, res)
-	_, err = m.Access(t.Context(), DefaultID, known)
-	requireCode(t, err, apperror.CodeNotSignedIn)
 
-	// Their next verified sign-in joins them, and inviting a member again is refused
-	wid, _ := signIn(t, m, known, "known@example.com", "/")
+	// Someone whose provider didn't vouch for the address isn't asked, and can't use the invite even with its ID
+	impostor := seedUser(t, db, "Impostor", "new@example.com")
+	testutil.Exec(t, db, "UPDATE users SET email_verified = FALSE WHERE id = $1", impostor)
+	_, redirect := signIn(t, m, impostor, "/")
+	require.Equal(t, "/", redirect)
+	var id string
+	require.NoError(t, db.QueryRowContext(t.Context(), "SELECT id FROM workspace_invites WHERE email = 'new@example.com'").Scan(&id))
+	_, err = m.AcceptInvite(t.Context(), id, impostor)
+	requireCode(t, err, apperror.CodeNotFound)
+	requireCode(t, m.DeclineInvite(t.Context(), id, impostor), apperror.CodeNotFound)
+	requireCode(t, m.CheckInvite(t.Context(), id), apperror.CodeNotFound)
+
+	// The verified sign-in stays in the workspace of its own and opens the invite page, which joins with the invite's role
+	wid, redirect := signIn(t, m, invited, "/jobs")
 	require.Equal(t, home, wid)
-	require.Equal(t, principal.RoleMember, roleOf(t, m, DefaultID, known))
-	_, err = m.Invite(t.Context(), DefaultID, owner, "known@example.com", principal.RoleMember, time.Hour)
-	requireCode(t, err, apperror.CodeConflict)
+	require.Equal(t, InvitePath+id, redirect)
+	_, err = m.Access(t.Context(), DefaultID, invited)
+	requireCode(t, err, apperror.CodeNotSignedIn)
+	preview, err := m.LookupInvite(t.Context(), id, invited)
+	require.NoError(t, err)
+	require.True(t, preview.ByEmail)
+	wid, err = m.AcceptInvite(t.Context(), id, invited)
+	require.NoError(t, err)
+	require.Equal(t, DefaultID, wid)
+	require.Equal(t, principal.RoleAdmin, roleOf(t, m, DefaultID, invited))
+	_, redirect = signIn(t, m, invited, "/jobs")
+	require.Equal(t, "/jobs", redirect)
 
-	// Nothing but an address and the admin or member role is accepted
+	// Inviting a member again is refused, and so is anything but an address and the admin or member role
+	_, err = m.Invite(t.Context(), DefaultID, owner, "new@example.com", principal.RoleMember, time.Hour)
+	requireCode(t, err, apperror.CodeConflict)
 	_, err = m.Invite(t.Context(), DefaultID, owner, "not an address", principal.RoleMember, time.Hour)
 	requireCode(t, err, apperror.CodeValidationFailed)
 	_, err = m.Invite(t.Context(), DefaultID, owner, "", principal.RoleOwner, time.Hour)
 	requireCode(t, err, apperror.CodeValidationFailed)
 }
 
+func TestSignInsStopAskingAboutDeclinedAndExpiredEmailInvites(t *testing.T) {
+	m, db, _ := newTestModule(t, true)
+	owner := seedUser(t, db, "Owner", "owner@example.com")
+	signIn(t, m, owner, "/")
+	invite := func(email string) {
+		_, err := m.Invite(t.Context(), DefaultID, owner, email, principal.RoleMember, time.Hour)
+		require.NoError(t, err)
+	}
+
+	declining := seedUser(t, db, "Declining", "declining@example.com")
+	invite("declining@example.com")
+	_, redirect := signIn(t, m, declining, "/")
+	id, ok := strings.CutPrefix(redirect, InvitePath)
+	require.True(t, ok)
+	require.NoError(t, m.DeclineInvite(t.Context(), id, declining))
+	_, redirect = signIn(t, m, declining, "/")
+	require.Equal(t, "/", redirect)
+
+	late := seedUser(t, db, "Late", "late@example.com")
+	invite("late@example.com")
+	testutil.Exec(t, db, "UPDATE workspace_invites SET expires_at = $1", database.Now()-1)
+	_, redirect = signIn(t, m, late, "/")
+	require.Equal(t, "/", redirect)
+}
+
 func TestInviteLinksAreUsedOnce(t *testing.T) {
 	m, db, _ := newTestModule(t, true)
 	owner := seedUser(t, db, "Owner", "owner@example.com")
-	signIn(t, m, owner, "", "/")
+	signIn(t, m, owner, "/")
 	res, err := m.Invite(t.Context(), DefaultID, owner, "", principal.RoleAdmin, time.Hour)
 	require.NoError(t, err)
 	require.NotEmpty(t, res.Token)
@@ -288,7 +297,7 @@ func TestInviteLinksAreUsedOnce(t *testing.T) {
 
 	// The first new person joins, and after that the link is gone
 	joiner := seedUser(t, db, "Joiner", "joiner@example.com")
-	signIn(t, m, joiner, "", "/")
+	signIn(t, m, joiner, "/")
 	wid, err := m.AcceptInvite(t.Context(), res.Token, joiner)
 	require.NoError(t, err)
 	require.Equal(t, DefaultID, wid)
@@ -311,19 +320,15 @@ func TestInviteLinksAreUsedOnce(t *testing.T) {
 func TestAnInviteLinkAcceptedByManyAtOnceLetsOneJoin(t *testing.T) {
 	m, db, _ := newTestModuleOn(t, newRaceDatabase(t), true)
 	owner := seedUser(t, db, "Owner", "owner@example.com")
-	signIn(t, m, owner, "", "/")
+	signIn(t, m, owner, "/")
 	res, err := m.Invite(t.Context(), DefaultID, owner, "", principal.RoleMember, time.Hour)
 	require.NoError(t, err)
 
-	// Everyone the link was passed on to accepts it at the same moment, some of them as part of their first sign-in
+	// Everyone the link was passed on to accepts it at the same moment
 	fns := make([]func() error, 8)
 	for i := range fns {
 		user := seedUser(t, db, "Joiner", "")
 		fns[i] = func() error {
-			if i%2 == 0 {
-				_, _, err := m.ResolveLogin(context.Background(), LoginInfo{UserID: user, Redirect: InvitePath + res.Token})
-				return err
-			}
 			_, err := m.AcceptInvite(context.Background(), res.Token, user)
 			return err
 		}
@@ -339,71 +344,30 @@ func TestAnInviteLinkAcceptedByManyAtOnceLetsOneJoin(t *testing.T) {
 	require.EqualValues(t, 2, members, "the link let more than one person join")
 }
 
-func TestASignInFromAnInviteLinkJoinsThatWorkspace(t *testing.T) {
-	m, db, seeded := newTestModule(t, true)
-	owner := seedUser(t, db, "Owner", "owner@example.com")
-	signIn(t, m, owner, "", "/")
-	res, err := m.Invite(t.Context(), DefaultID, owner, "", principal.RoleMember, time.Hour)
-	require.NoError(t, err)
-
-	// The new user lands in the invited workspace without a personal one, and the browser goes there instead of back to the invite page
-	newcomer := seedUser(t, db, "Newcomer", "newcomer@example.com")
-	wid, redirect := signIn(t, m, newcomer, "", InvitePath+res.Token)
-	require.Equal(t, DefaultID, wid)
-	require.Equal(t, "/", redirect)
-	require.Empty(t, *seeded)
-
-	// An unknown invite keeps the redirect, so the invite page can say what went wrong
-	stranger := seedUser(t, db, "Stranger", "stranger@example.com")
-	_, redirect = signIn(t, m, stranger, "", InvitePath+"unknown")
-	require.Equal(t, InvitePath+"unknown", redirect)
-}
-
-func TestASignInFromAnInviteLinkDoesntMoveSomeoneWhoHasAWorkspace(t *testing.T) {
+func TestASignInFromAnInviteLinkAsksBeforeItJoinsAnyone(t *testing.T) {
 	m, db, _ := newTestModule(t, true)
-	victim := seedUser(t, db, "Victim", "victim@example.com")
-	home, _ := signIn(t, m, victim, "", "/")
 	attacker := seedUser(t, db, "Attacker", "attacker@example.com")
-	attackerWorkspace, _ := signIn(t, m, attacker, "", "/")
-	require.NotEqual(t, home, attackerWorkspace)
+	attackerWorkspace, _ := signIn(t, m, attacker, "/")
 	res, err := m.Invite(t.Context(), attackerWorkspace, attacker, "", principal.RoleMember, time.Hour)
 	require.NoError(t, err)
 
-	// Any page can start a login with an invite redirect in a signed-in user's browser, so it must leave them where they were and let the invite page ask
-	wid, redirect := signIn(t, m, victim, "", InvitePath+res.Token)
-	require.Equal(t, home, wid, "the login moved the session into the inviting workspace")
-	require.Equal(t, InvitePath+res.Token, redirect, "the invite page's confirmation was skipped")
-	_, err = m.Access(t.Context(), attackerWorkspace, victim)
-	requireCode(t, err, apperror.CodeNotSignedIn)
-
-	// The next sign-in still lands in the user's own workspace
-	wid, _ = signIn(t, m, victim, "", "/")
-	require.Equal(t, home, wid)
-}
-
-func TestAnEmailInviteDoesntMoveSomeoneWhoHasAWorkspace(t *testing.T) {
-	m, db, _ := newTestModule(t, true)
-	victim := seedUser(t, db, "Victim", "victim@example.com")
-	home, _ := signIn(t, m, victim, "victim@example.com", "/")
-	attacker := seedUser(t, db, "Attacker", "attacker@example.com")
-	attackerWorkspace, _ := signIn(t, m, attacker, "", "/")
-
-	_, err := m.Invite(t.Context(), attackerWorkspace, attacker, "victim@example.com", principal.RoleMember, time.Hour)
-	require.NoError(t, err)
-
-	// Picking up the invite at a sign-in leaves the user in the workspace they were in
-	wid, _ := signIn(t, m, victim, "victim@example.com", "/")
-	require.Equal(t, home, wid, "the sign-in moved the session into the inviting workspace")
-	require.Equal(t, principal.RoleMember, roleOf(t, m, attackerWorkspace, victim))
-	wid, _ = signIn(t, m, victim, "victim@example.com", "/")
-	require.Equal(t, home, wid)
+	// Any page can start a login with an invite redirect in someone's browser, so even a newcomer lands in a workspace of their own and lets the invite page ask
+	newcomer := seedUser(t, db, "Newcomer", "newcomer@example.com")
+	for range 2 {
+		wid, redirect := signIn(t, m, newcomer, InvitePath+res.Token)
+		require.NotEqual(t, attackerWorkspace, wid)
+		require.Equal(t, principal.RoleOwner, roleOf(t, m, wid, newcomer))
+		require.Equal(t, InvitePath+res.Token, redirect)
+		_, err = m.Access(t.Context(), attackerWorkspace, newcomer)
+		requireCode(t, err, apperror.CodeNotSignedIn)
+	}
 }
 
 func TestOwnershipOnlyChangesHands(t *testing.T) {
 	m, db, _ := newTestModule(t, true)
 	owner := seedUser(t, db, "Owner", "owner@example.com")
 	member := seedUser(t, db, "Member", "member@example.com")
-	signIn(t, m, owner, "", "/")
+	signIn(t, m, owner, "/")
 	testutil.SeedMember(t, db, DefaultID, member, "member")
 
 	// Nobody can be made owner, and the owner can't be demoted, removed or leave
@@ -454,7 +418,7 @@ func TestAHandoverRacingARoleChangeOrRemovalLeavesAnOwner(t *testing.T) {
 func TestInstanceAdminsActAsOwnersEverywhereButNotThroughTokens(t *testing.T) {
 	m, db, _ := newTestModule(t, true)
 	owner := seedUser(t, db, "Owner", "owner@example.com")
-	signIn(t, m, owner, "", "/")
+	signIn(t, m, owner, "/")
 	admin := seedUser(t, db, "Admin", "admin@example.com")
 	testutil.Exec(t, db, "UPDATE users SET is_admin = TRUE WHERE id = $1", admin)
 
@@ -487,7 +451,7 @@ func (c cleanupStub) BeforeDelete(_ context.Context, workspaceID string) (func(c
 func TestDeletingAWorkspaceGoesThroughItsCleanup(t *testing.T) {
 	m, db, _ := newTestModule(t, true)
 	owner := seedUser(t, db, "Owner", "owner@example.com")
-	signIn(t, m, owner, "", "/")
+	signIn(t, m, owner, "/")
 	wid, err := m.Create(t.Context(), owner, "Doomed")
 	require.NoError(t, err)
 	_, err = m.Invite(t.Context(), wid, owner, "someone@example.com", principal.RoleMember, time.Hour)
@@ -530,7 +494,7 @@ func TestInviteLosesItsCreatorsAuthority(t *testing.T) {
 		t.Run(change, func(t *testing.T) {
 			m, db, _ := newTestModule(t, true)
 			owner := seedUser(t, db, "Owner", "owner@example.com")
-			signIn(t, m, owner, "", "/")
+			signIn(t, m, owner, "/")
 			admin := seedUser(t, db, "Admin", "admin@example.com")
 			testutil.SeedMember(t, db, DefaultID, admin, "admin")
 			invite, err := m.Invite(t.Context(), DefaultID, admin, "", principal.RoleAdmin, time.Hour)
@@ -551,7 +515,7 @@ func TestInviteLosesItsCreatorsAuthority(t *testing.T) {
 			joiner := seedUser(t, db, "Joiner", "new@example.com")
 			_, err = m.AcceptInvite(t.Context(), invite.Token, joiner)
 			require.Error(t, err)
-			wid, _ := signIn(t, m, joiner, "new@example.com", "/")
+			wid, _ := signIn(t, m, joiner, "/")
 			require.NotEqual(t, DefaultID, wid)
 		})
 	}

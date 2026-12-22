@@ -41,8 +41,12 @@ export async function joinWorkspace(
 	if (!(await authUtil.workspacesEnabled(owner))) {
 		return authUtil.pageAs(browser, testInfo, account);
 	}
-	const redirect = await createInviteLink(owner.request, role);
-	return authUtil.pageAs(browser, testInfo, { ...account, redirect });
+	const invitePath = await createInviteLink(owner.request, role);
+	const page = await authUtil.pageAs(browser, testInfo, account);
+	const token = invitePath.split('/').pop();
+	const response = await page.request.post('/api/invites/accept', { data: { token } });
+	expect(response.ok()).toBeTruthy();
+	return page;
 }
 
 // Creates a workspace secret and returns its ID

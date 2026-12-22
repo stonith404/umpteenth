@@ -100,6 +100,7 @@ func (m *Module) RegisterRoutes(api huma.API, auth huma.Middlewares) {
 	httpserver.Register(api, httpserver.Restrict(httpserver.Operation("switch-workspace", http.MethodPost, "/api/workspaces/{id}/switch", "Workspaces"), anyWorkspace), auth, m.switchTo)
 	httpserver.Register(api, httpserver.Restrict(httpserver.Operation("lookup-invite", http.MethodPost, "/api/invites/lookup", "Workspace members"), anyWorkspace), auth, m.lookupInvite)
 	httpserver.Register(api, httpserver.Restrict(httpserver.Operation("accept-invite", http.MethodPost, "/api/invites/accept", "Workspace members"), anyWorkspace), auth, m.acceptInvite)
+	httpserver.Register(api, httpserver.Restrict(httpserver.Operation("decline-invite", http.MethodPost, "/api/invites/decline", "Workspace members"), anyWorkspace), auth, m.declineInvite)
 
 	// Every workspace of the instance, for instance admins
 	httpserver.Register(api, httpserver.Restrict(httpserver.Operation("list-all-workspaces", http.MethodGet, "/api/admin/workspaces", "Admin"), instanceAdmin), auth, m.listAll)

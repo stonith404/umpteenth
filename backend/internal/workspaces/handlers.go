@@ -244,7 +244,7 @@ func (m *Module) listInvites(ctx context.Context, _ *struct{}) (*listInvitesOutp
 
 type createInviteInput struct {
 	Body struct {
-		Email         string         `json:"email,omitempty" maxLength:"320" doc:"Invites this address, whose owner joins the next time they sign in with it verified; omit it for an invite link"`
+		Email         string         `json:"email,omitempty" maxLength:"320" doc:"Invites this address, whose owner is asked to join the next time they sign in with it verified; omit it for an invite link"`
 		Role          principal.Role `json:"role" enum:"admin,member"`
 		ExpiresInDays int            `json:"expiresInDays" minimum:"1" maximum:"30" default:"7"`
 	}
@@ -356,7 +356,7 @@ func (m *Module) switchTo(ctx context.Context, in *workspaceIDInput) (*switchOut
 	return m.sessionIn(ctx, p, in.ID)
 }
 
-// tokenInput carries an invite token in the body, since request paths end up in the request log
+// tokenInput carries an invite's token, or the ID of an email invite, in the body, since request paths end up in the request log
 type tokenInput struct {
 	Body struct {
 		Token string `json:"token" minLength:"1" maxLength:"200"`
@@ -371,6 +371,7 @@ type invitePreviewOutput struct {
 		ExpiresAt     int64          `json:"expiresAt"`
 		Expired       bool           `json:"expired"`
 		AlreadyMember bool           `json:"alreadyMember"`
+		ByEmail       bool           `json:"byEmail" doc:"Whether the invite was sent to the caller's address, rather than being a link"`
 	}
 }
 
@@ -390,6 +391,7 @@ func (m *Module) lookupInvite(ctx context.Context, in *tokenInput) (*invitePrevi
 	out.Body.ExpiresAt = preview.ExpiresAt
 	out.Body.Expired = preview.Expired
 	out.Body.AlreadyMember = preview.AlreadyMember
+	out.Body.ByEmail = preview.ByEmail
 	return out, nil
 }
 
@@ -403,6 +405,14 @@ func (m *Module) acceptInvite(ctx context.Context, in *tokenInput) (*switchOutpu
 		return nil, err
 	}
 	return m.sessionIn(ctx, p, id)
+}
+
+func (m *Module) declineInvite(ctx context.Context, in *tokenInput) (*struct{}, error) {
+	p, err := caller(ctx)
+	if err != nil {
+		return nil, err
+	}
+	return nil, m.DeclineInvite(ctx, in.Body.Token, p.UserID)
 }
 
 type adminWorkspaceDto struct {

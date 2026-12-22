@@ -52,4 +52,7 @@ export default class WorkspaceService extends APIService {
 
 	acceptInvite = (token: string) =>
 		this.unwrap(this.api.POST('/api/invites/accept', { body: { token } }));
+
+	declineInvite = (token: string) =>
+		this.unwrap(this.api.POST('/api/invites/decline', { body: { token } }));
 }

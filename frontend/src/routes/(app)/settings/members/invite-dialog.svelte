@@ -76,7 +76,7 @@
 		if (result.data.url) {
 			onInvited(result.data.url);
 		} else {
-			toast.success(`${data.email} joins the next time they sign in`);
+			toast.success(`${data.email} is asked to join the next time they sign in`);
 			onInvited(null);
 		}
 	}
@@ -117,7 +117,7 @@
 						label="Email"
 						type="email"
 						placeholder="name@example.com"
-						description="They join the next time they sign in with this verified address."
+						description="They are asked to join the next time they sign in with this verified address."
 						optional={false}
 						bind:input={$inputs.email}
 					/>

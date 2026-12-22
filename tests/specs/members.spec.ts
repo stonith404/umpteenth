@@ -196,22 +196,18 @@ test("Only the owner hands the workspace over or deletes it, and the owner can't
 	expect(await listWorkspaces(page.request)).toEqual([
 		expect.objectContaining({ id: DEFAULT_WORKSPACE_ID, role: 'owner' })
 	]);
-	expect(await listWorkspaces(bob.request)).toEqual([
+	expect(await listWorkspaces(bob.request)).toContainEqual(
 		expect.objectContaining({ id: DEFAULT_WORKSPACE_ID, role: 'admin' })
-	]);
+	);
 });
 
 test('A member who leaves lands in the workspace they already had instead of a new one', async ({
 	page,
 	browser
 }, testInfo) => {
-	// Carol has a workspace of her own and joins the default one at her next sign-in
-	const carol = await authUtil.pageAs(browser, testInfo, accounts.carol);
-	await inviteEmail(page.request, 'carol@example.com');
-	await authUtil.signInAs(carol, accounts.carol);
+	// Carol has a workspace of her own from her first sign-in and joins the default one
+	const carol = await joinWorkspace(browser, testInfo, page, accounts.carol);
 	await carol.goto('/');
-	await workspaceSwitcher(carol).click();
-	await carol.getByRole('menuitem', { name: 'Default' }).click();
 	await expect(workspaceSwitcher(carol)).toContainText('Default');
 	await expect(workspaceSwitcher(carol)).toContainText('Member');
 
@@ -256,7 +252,9 @@ test('Inviting the same address again replaces its pending invite', async ({ pag
 	await dialog.getByRole('combobox', { name: 'Expires after' }).click();
 	await page.getByRole('option', { name: '30 days' }).click();
 	await dialog.getByRole('button', { name: 'Invite', exact: true }).click();
-	await expect(page.getByText('carol@example.com joins the next time they sign in')).toBeVisible();
+	await expect(
+		page.getByText('carol@example.com is asked to join the next time they sign in')
+	).toBeVisible();
 	await expect(carolInvite).toContainText('Admin');
 
 	// She still has one invite, which now carries the new role and expiry
@@ -339,7 +337,7 @@ test("An empty or malformed address never reaches the server, and doesn't block 
 	expect((await firstInvite).postDataJSON()).toEqual({ role: 'member', expiresInDays: 7 });
 });
 
-test('Inviting someone who signed in before answers like any other address, and only their next verified sign-in joins them', async ({
+test('Inviting someone who signed in before answers like any other address, and only their next verified sign-in asks them to join', async ({
 	page,
 	browser
 }, testInfo) => {
@@ -360,7 +358,9 @@ test('Inviting someone who signed in before answers like any other address, and 
 	await dialog.getByRole('combobox', { name: 'Role', exact: true }).click();
 	await page.getByRole('option', { name: 'Admin' }).click();
 	await dialog.getByRole('button', { name: 'Invite', exact: true }).click();
-	await expect(page.getByText('carol@example.com joins the next time they sign in')).toBeVisible();
+	await expect(
+		page.getByText('carol@example.com is asked to join the next time they sign in')
+	).toBeVisible();
 	await expect(
 		page
 			.getByRole('table', { name: 'Pending invites' })
@@ -373,20 +373,37 @@ test('Inviting someone who signed in before answers like any other address, and 
 		await inviteEmail(page.request, 'nobody@example.com')
 	);
 
-	// Carol's next sign-in joins her, while Dave's unverified address keeps him out
-	await authUtil.signInAs(carol, accounts.carol);
-	await authUtil.signInAs(dave, daveAccount);
-	expect(await listWorkspaces(dave.request)).toEqual([
-		expect.objectContaining({ name: "Dave's workspace" })
-	]);
+	// Dave's unverified address keeps the invite to it from him
+	const daveLogin = await authUtil.signInAs(dave, daveAccount);
+	expect(daveLogin.redirect).toBe('/');
 
-	// Joining doesn't move Carol's session, but the workspace is hers to switch to as an admin
-	await carol.goto('/');
-	await expect(workspaceSwitcher(carol)).toContainText("Carol's workspace");
-	await workspaceSwitcher(carol).click();
-	await carol.getByRole('menuitem', { name: 'Default' }).click();
+	// Carol's next sign-in asks her to join, and only her answer adds her
+	const { redirect } = await authUtil.signInAs(carol, accounts.carol);
+	expect(redirect).toMatch(/^\/invite\//);
+	expect(await listWorkspaces(carol.request)).toEqual([
+		expect.objectContaining({ name: "Carol's workspace" })
+	]);
+	await carol.goto(redirect);
+	await carol.getByRole('button', { name: 'Join workspace' }).click();
 	await expect(workspaceSwitcher(carol)).toContainText('Default');
 	await expect(workspaceSwitcher(carol)).toContainText('Admin');
+});
+
+test('Declining an email invite removes it, so the next sign-in no longer asks', async ({
+	page,
+	browser
+}, testInfo) => {
+	await inviteEmail(page.request, 'carol@example.com');
+	const carol = await authUtil.pageAs(browser, testInfo, accounts.carol);
+	const { redirect } = await authUtil.signInAs(carol, accounts.carol);
+
+	await carol.goto(redirect);
+	await carol.getByRole('button', { name: 'Decline' }).click();
+	await expect(carol).toHaveURL('/');
+	await expect(workspaceSwitcher(carol)).toContainText("Carol's workspace");
+
+	expect(await listInvites(page.request)).toHaveLength(0);
+	expect((await authUtil.signInAs(carol, accounts.carol)).redirect).toBe('/');
 });
 
 test('Inviting someone who is a member already is refused and keeps the dialog open', async ({
@@ -490,7 +507,7 @@ test('The invite page shows who is signed in and what they would join, and never
 	await expect(page).toHaveURL('/');
 	expect(await listInvites(page.request)).toHaveLength(1);
 
-	// Bob has a workspace already, so a sign-in from the link returns to the invite page instead of joining him
+	// A sign-in from the link returns to the invite page instead of joining Bob
 	const bob = await authUtil.pageAs(browser, testInfo, accounts.bob);
 	const login = await authUtil.signInAs(bob, { ...accounts.bob, redirect: invitePath });
 	expect(login.redirect).toBe(invitePath);
