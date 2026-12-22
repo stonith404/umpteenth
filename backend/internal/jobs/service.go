@@ -645,6 +645,18 @@ func (m *Module) checkNetwork(ctx context.Context, network string) error {
 	return apperror.InvalidField("network", "unsupported", "the sandbox backend doesn't offer this network")
 }
 
+// buildsImages reports whether the sandbox backend can build a job's Dockerfile, without which every run of the job would fail
+// An unreachable adapter counts as able to, like in checkNetwork
+func (m *Module) buildsImages(ctx context.Context) bool {
+	if m.deps.SandboxInfo == nil {
+		return true
+	}
+	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	info, err := m.deps.SandboxInfo(ctx)
+	return err != nil || info.ImageBuilds
+}
+
 // checkMounts rejects a folder no configured base covers, or a mode its base doesn't allow
 // It asks the adapter for the configured folders, so a job only stores what the running backend can mount, and an unreachable adapter doesn't block saving
 func (m *Module) checkMounts(ctx context.Context, mounts []sandbox.Mount) error {

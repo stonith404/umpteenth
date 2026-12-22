@@ -146,7 +146,9 @@
 
 		toast.success(
 			next ? 'Saved the Dockerfile' : 'Removed the Dockerfile',
-			next ? { description: 'The image is being built. Runs wait until it is ready.' } : undefined
+			next && data.imageBuilds
+				? { description: 'The image is being built. Runs wait until it is ready.' }
+				: undefined
 		);
 		await Promise.all([invalidate('app:playbook'), invalidate('app:job'), imagesTable?.refresh()]);
 	}
@@ -282,29 +284,38 @@
 			<Empty.Title>Runs use the base image</Empty.Title>
 			<Empty.Description>
 				{#if job.image}
-					<code class="font-mono text-xs">{job.image}</code>, set in the job's settings. Add a
-					Dockerfile when the job needs more tools, so they are installed once instead of on every
-					run.
+					<code class="font-mono text-xs">{job.image}</code>, set in the job's settings.
 				{:else}
 					<code class="font-mono text-xs">{data.defaultImage}</code>, the workspace default, already
-					has {toolList}. Add a Dockerfile when the job needs more, so tools are installed once
-					instead of on every run.
+					has {toolList}.
+				{/if}
+				{#if data.imageBuilds}
+					Add a Dockerfile when the job needs more tools, so they are installed once instead of on
+					every run.
+				{:else}
+					This sandbox backend can't build images, so jobs can't use a Dockerfile.
 				{/if}
 			</Empty.Description>
 		</Empty.Header>
-		<Empty.Content>
-			<Button onclick={addDockerfile}>
-				<PlusIcon data-icon="inline-start" />
-				Add a Dockerfile
-			</Button>
-		</Empty.Content>
+		{#if data.imageBuilds}
+			<Empty.Content>
+				<Button onclick={addDockerfile}>
+					<PlusIcon data-icon="inline-start" />
+					Add a Dockerfile
+				</Button>
+			</Empty.Content>
+		{/if}
 	</Empty.Root>
 {:else}
 	<Card.Root>
 		<Card.Header>
 			<Card.Title>Dockerfile</Card.Title>
 			<Card.Description>
-				Saving creates a new playbook version and builds the image. Runs wait until it is ready.
+				{#if data.imageBuilds}
+					Saving creates a new playbook version and builds the image. Runs wait until it is ready.
+				{:else}
+					This sandbox backend can't build images, so runs of a job with a Dockerfile fail.
+				{/if}
 			</Card.Description>
 			{#if !dockerfile.trim()}
 				<Card.Action>

@@ -17,6 +17,7 @@ import (
 	"github.com/stonith404/umpteenth/backend/internal/playbook"
 	"github.com/stonith404/umpteenth/backend/internal/principal"
 	"github.com/stonith404/umpteenth/backend/internal/runner"
+	"github.com/stonith404/umpteenth/backend/internal/sandbox"
 	"github.com/stonith404/umpteenth/backend/internal/settings"
 	"github.com/stonith404/umpteenth/backend/internal/testutil"
 )
@@ -290,6 +291,26 @@ func TestCompileSuggestsConfiguredSkills(t *testing.T) {
 	system := f.provider.Requests()[0].System[0].Text
 	require.Contains(t, system, "FROM img.")
 	require.NotContains(t, system, "%!")
+}
+
+// A Dockerfile that can't be built would fail every run of the job it was proposed for
+func TestCompileProposesNoDockerfileWithoutImageBuilds(t *testing.T) {
+	f := newCompileFixture(t)
+	f.useModel(t)
+	ctx := principal.WithPrincipal(context.Background(), principal.Principal{UserID: "u1", WorkspaceID: f.wid})
+	in := &compileInput{}
+	in.Body.Instruction = "Convert the video"
+
+	for _, builds := range []bool{true, false} {
+		f.m.deps.SandboxInfo = func(context.Context) (sandbox.Info, error) { return sandbox.Info{ImageBuilds: builds}, nil }
+		f.answer(t, map[string]any{
+			"title": "Video", "goal": "Convert it", "schedule": nil, "successCriteria": []string{}, "inputs": []any{}, "outputs": []any{},
+			"mcp": []any{}, "skills": []string{}, "network": "internet", "dockerfile": "FROM img\nRUN apt-get install -y ffmpeg", "sideEffects": []string{}, "questions": []any{},
+		})
+		out, err := f.m.compile(ctx, in)
+		require.NoError(t, err)
+		require.Equal(t, builds, out.Body.Spec.Dockerfile != nil)
+	}
 }
 
 func TestCompileReadsTimesInTheWritersTimezone(t *testing.T) {

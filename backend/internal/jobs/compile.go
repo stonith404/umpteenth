@@ -254,6 +254,9 @@ func (m *Module) compileSpec(ctx context.Context, wid, instruction string, write
 	}
 
 	normalizeSpec(&answer.Spec)
+	if !m.buildsImages(ctx) {
+		answer.Dockerfile = nil
+	}
 	answer.Questions = cleanQuestions(answer.Questions, ask)
 	answer.Skills = cleanSkills(answer.Skills, skills)
 	answer.Secrets = cleanSecrets(answer.Secrets, secrets)
