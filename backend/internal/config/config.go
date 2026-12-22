@@ -243,6 +243,8 @@ type Kubernetes struct {
 	BuildkitAddress string `yaml:"buildkit_address"`
 	// RuntimeClass is the RuntimeClass of sandbox pods, e.g. gvisor or kata
 	RuntimeClass string `yaml:"runtime_class"`
+	// EphemeralStorage is how much disk a sandbox may fill, as a Kubernetes quantity, before the kubelet evicts it
+	EphemeralStorage string `yaml:"ephemeral_storage" default:"10Gi"`
 	// NodeSelector are key=value node labels sandbox and build pods must run on
 	NodeSelector []string `yaml:"node_selector"`
 	// Tolerations let sandbox and build pods run on tainted nodes, written like taints: key=value:Effect, key:Effect or key

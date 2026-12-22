@@ -93,5 +93,5 @@ Umpteenth tests the runtime once per start, so restart it after you fix the engi
 - gVisor can't reach Docker's embedded DNS server, so sandboxes on the **Unrestricted network** resolve names through `8.8.8.8` and `8.8.4.4`.
   Set `sandbox.docker.dns` to use other resolvers, such as `[1.1.1.1, 9.9.9.9]`.
 - gVisor's kernel counts toward the sandbox's memory limit, so a command that runs out of memory takes the whole sandbox down.
-  The agent's command then fails with `The sandbox is gone (it may have run out of memory). The run cannot continue.`
+  The agent's command then fails with `The sandbox is gone (it may have run out of memory or disk space). The run cannot continue.`
   Raise **Memory** in the job's **Settings** tab if that happens.

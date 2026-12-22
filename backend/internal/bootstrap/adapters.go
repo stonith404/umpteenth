@@ -119,6 +119,7 @@ func initSandboxAdapter(ctx context.Context, cfg *config.Config, instanceID, hos
 			BuildImage:           k.BuildImage,
 			BuildkitAddress:      k.BuildkitAddress,
 			RuntimeClass:         k.RuntimeClass,
+			EphemeralStorage:     k.EphemeralStorage,
 			NodeSelector:         k.NodeSelector,
 			Tolerations:          k.Tolerations,
 			Registry:             cfg.Sandbox.Registry.Repository,

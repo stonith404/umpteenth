@@ -19,6 +19,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	corev1 "k8s.io/api/core/v1"
+	"k8s.io/apimachinery/pkg/api/resource"
 
 	"github.com/stonith404/umpteenth/backend/internal/sandbox"
 )
@@ -37,7 +38,7 @@ func testAdapter(t *testing.T, cfg Config) *Adapter {
 	selector[corev1.LabelArchStable] = "arm64"
 	tolerations, err := parseTolerations(cfg.Tolerations)
 	require.NoError(t, err)
-	return &Adapter{cfg: cfg, ns: "sandboxes", arch: "arm64", nodeSelector: selector, tolerations: tolerations}
+	return &Adapter{cfg: cfg, ns: "sandboxes", arch: "arm64", nodeSelector: selector, tolerations: tolerations, ephemeralStorage: resource.MustParse("10Gi")}
 }
 
 func TestPodSpecMountsHostFolders(t *testing.T) {
@@ -93,9 +94,16 @@ func TestPodSpecHardensTheSandbox(t *testing.T) {
 	assert.ElementsMatch(t, []corev1.Capability{"CHOWN", "DAC_OVERRIDE", "FOWNER", "SETUID", "SETGID", "KILL"}, c.SecurityContext.Capabilities.Add)
 	assert.Empty(t, c.Env)
 	assert.Equal(t, "ump-run-1"+envSecretSuffix, c.EnvFrom[0].SecretRef.Name)
-	assert.Equal(t, c.Resources.Requests, c.Resources.Limits)
 	assert.Equal(t, "1", c.Resources.Limits.Cpu().String())
 	assert.Equal(t, "1Gi", c.Resources.Limits.Memory().String())
+	assert.Equal(t, c.Resources.Limits.Cpu(), c.Resources.Requests.Cpu())
+	assert.Equal(t, c.Resources.Limits.Memory(), c.Resources.Requests.Memory())
+
+	// The disk limit is explicitly not reserved, since Kubernetes would otherwise reserve all of it on the node
+	assert.Equal(t, "10Gi", c.Resources.Limits.StorageEphemeral().String())
+	request, set := c.Resources.Requests[corev1.ResourceEphemeralStorage]
+	assert.True(t, set)
+	assert.True(t, request.IsZero())
 
 	// A proxied sandbox resolves nothing itself, so it gets a resolver that fails at once
 	assert.Equal(t, corev1.DNSNone, spec.DNSPolicy)
@@ -241,7 +249,7 @@ func fakeCluster(t *testing.T) string {
 func TestFoldersNameAClaimAndASubpath(t *testing.T) {
 	config := fakeCluster(t)
 	adapter := func(folder string) error {
-		_, err := newAdapter(t.Context(), Config{InstanceID: "test", DefaultImage: "alpine", BrokerHost: "10.1.2.3", Kubeconfig: config, Folders: []sandbox.Folder{{Path: folder, Mode: sandbox.ModeReadOnly}}, Logger: slog.New(slog.DiscardHandler)})
+		_, err := newAdapter(t.Context(), Config{InstanceID: "test", DefaultImage: "alpine", BrokerHost: "10.1.2.3", Kubeconfig: config, EphemeralStorage: "10Gi", Folders: []sandbox.Folder{{Path: folder, Mode: sandbox.ModeReadOnly}}, Logger: slog.New(slog.DiscardHandler)})
 		return err
 	}
 
@@ -257,7 +265,7 @@ func TestFoldersNameAClaimAndASubpath(t *testing.T) {
 
 func TestNetworkGateStartsClosedAndRetriesUnknownTarget(t *testing.T) {
 	config := fakeCluster(t)
-	a, err := newAdapter(t.Context(), Config{InstanceID: "test", DefaultImage: "alpine", BrokerHost: "10.1.2.3", Kubeconfig: config, RequireNetworkPolicy: true, Logger: slog.New(slog.DiscardHandler)})
+	a, err := newAdapter(t.Context(), Config{InstanceID: "test", DefaultImage: "alpine", BrokerHost: "10.1.2.3", Kubeconfig: config, EphemeralStorage: "10Gi", RequireNetworkPolicy: true, Logger: slog.New(slog.DiscardHandler)})
 	require.NoError(t, err)
 	require.ErrorContains(t, a.networkProblem(), "not passed yet")
 	_, err = a.Create(t.Context(), sandbox.Spec{})

@@ -131,14 +131,21 @@ Your commands run as the `agent` user (uid 1000), as with [Docker](../../deploym
 The chart grants Umpteenth a Role in that namespace for pods, their exec and log, Secrets and ConfigMaps, and nothing outside it.
 Sandbox pods fit the Pod Security level `baseline`, and `sandbox.createNamespace: true` together with `sandbox.namespace` has the chart create the namespace with that level enforced.
 
-Two things differ from Docker:
+Three things differ from Docker:
 
 - A command that runs out of memory ends the whole sandbox, since the kubelet kills every process in the container, and the run fails with `ran out of memory and stopped while running a command`.
 - Kubernetes limits processes per node, so the 256-process limit of a sandbox doesn't apply.
   Set the kubelet's `podPidsLimit` to cap them.
+- A sandbox that fills more than 10 GiB of disk is evicted, and the run fails.
+  Change the limit with `sandbox.ephemeralStorage`.
 
 For stronger isolation, install gVisor or Kata Containers on your nodes and set `sandbox.runtimeClass` to its RuntimeClass, such as `gvisor`.
 Use `sandbox.nodeSelector` and `sandbox.tolerations` to keep sandboxes on nodes of their own.
+
+:::caution[gVisor]
+Turn swap off on nodes that run gVisor sandboxes, since Kubernetes caps a gVisor pod's memory but not its swap.
+[Job images](#job-images) build outside gVisor, so leave `sandbox.registry.repository` empty if you don't trust everyone who writes jobs.
+:::
 
 ### Host folders
 

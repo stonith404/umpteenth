@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"slices"
 	"strconv"
 	"strings"
@@ -251,7 +252,7 @@ func (a *Adapter) podSpec(name string, spec sandbox.Spec) *corev1.Pod {
 		deadline = new(int64((spec.TTL + deadlineSlack) / time.Second))
 	}
 
-	// Zero means the documented default, and requests equal limits so the sandbox gets exactly what it may use
+	// Zero means the documented default, and CPU and memory requests equal the limits so the sandbox gets exactly what it may use
 	cpus := spec.Resources.CPUs
 	if cpus <= 0 {
 		cpus = defaultCPUs
@@ -260,10 +261,14 @@ func (a *Adapter) podSpec(name string, spec sandbox.Spec) *corev1.Pod {
 	if memoryMB <= 0 {
 		memoryMB = defaultMemoryMB
 	}
-	limits := corev1.ResourceList{
+	requests := corev1.ResourceList{
 		corev1.ResourceCPU:    *resource.NewMilliQuantity(int64(cpus*1000), resource.DecimalSI),
 		corev1.ResourceMemory: *resource.NewQuantity(int64(memoryMB)*1024*1024, resource.BinarySI),
+		// Few sandboxes come near the disk limit, so none is reserved, while an omitted request would default to the whole limit
+		corev1.ResourceEphemeralStorage: resource.Quantity{},
 	}
+	limits := maps.Clone(requests)
+	limits[corev1.ResourceEphemeralStorage] = a.ephemeralStorage
 
 	// Init runs as root so it can reap every user's processes and the shim can switch users, which needs these capabilities and nothing else
 	// Root keeps the runtime's default capabilities because it is an explicit opt-in for package installs
@@ -329,7 +334,7 @@ func (a *Adapter) podSpec(name string, spec sandbox.Spec) *corev1.Pod {
 				Command:         command,
 				WorkingDir:      sandbox.WorkspaceDir,
 				EnvFrom:         []corev1.EnvFromSource{{SecretRef: &corev1.SecretEnvSource{LocalObjectReference: corev1.LocalObjectReference{Name: name + envSecretSuffix}}}},
-				Resources:       corev1.ResourceRequirements{Requests: limits, Limits: limits},
+				Resources:       corev1.ResourceRequirements{Requests: requests, Limits: limits},
 				SecurityContext: securityContext,
 				VolumeMounts:    volumeMounts,
 			}},

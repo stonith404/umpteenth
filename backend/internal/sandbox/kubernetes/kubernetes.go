@@ -32,6 +32,7 @@ import (
 
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
+	"k8s.io/apimachinery/pkg/api/resource"
 	"k8s.io/apimachinery/pkg/util/validation"
 	"k8s.io/client-go/rest"
 	"k8s.io/client-go/tools/clientcmd"
@@ -107,6 +108,8 @@ type Config struct {
 	BuildkitAddress string
 	// RuntimeClass is the RuntimeClass of sandbox pods, e.g. gvisor or kata
 	RuntimeClass string
+	// EphemeralStorage is how much disk a sandbox may fill before the kubelet evicts it, as a Kubernetes quantity such as 10Gi
+	EphemeralStorage string
 	// NodeSelector are key=value labels of the nodes sandbox and build pods run on
 	NodeSelector []string
 	// Tolerations are taints sandbox and build pods tolerate, as key=value:Effect, key:Effect or key
@@ -148,8 +151,9 @@ type Adapter struct {
 	arch    string
 	version string
 
-	nodeSelector map[string]string
-	tolerations  []corev1.Toleration
+	nodeSelector     map[string]string
+	tolerations      []corev1.Toleration
+	ephemeralStorage resource.Quantity
 	// pullSecret names the Secret that lets nodes pull job images, empty without registry credentials
 	pullSecret string
 
@@ -212,6 +216,11 @@ func newAdapter(ctx context.Context, cfg Config) (*Adapter, error) {
 		return nil, err
 	}
 
+	ephemeralStorage, err := resource.ParseQuantity(cfg.EphemeralStorage)
+	if err != nil {
+		return nil, fmt.Errorf("kubernetes sandbox adapter: invalid sandbox.kubernetes.ephemeral_storage %q: %w", cfg.EphemeralStorage, err)
+	}
+
 	// A folder names a claim and a prefix inside it, since sandbox pods land on nodes where a host path means nothing
 	if err := sandbox.CheckFolders(cfg.Folders); err != nil {
 		return nil, fmt.Errorf("kubernetes sandbox adapter: %w", err)
@@ -250,16 +259,17 @@ func newAdapter(ctx context.Context, cfg Config) (*Adapter, error) {
 	}
 
 	a := &Adapter{
-		cfg:          cfg,
-		kube:         kube,
-		rest:         restCfg,
-		log:          cfg.Logger.With("scope", "sandbox", "adapter", TypeKubernetes),
-		ns:           namespace,
-		arch:         arch,
-		version:      "kubernetes " + v,
-		networkErr:   errors.New("the sandbox network check has not passed yet"),
-		nodeSelector: nodeSelector,
-		tolerations:  tolerations,
+		cfg:              cfg,
+		kube:             kube,
+		rest:             restCfg,
+		log:              cfg.Logger.With("scope", "sandbox", "adapter", TypeKubernetes),
+		ns:               namespace,
+		arch:             arch,
+		version:          "kubernetes " + v,
+		networkErr:       errors.New("the sandbox network check has not passed yet"),
+		nodeSelector:     nodeSelector,
+		tolerations:      tolerations,
+		ephemeralStorage: ephemeralStorage,
 	}
 	if cfg.Registry != "" && cfg.RegistryUsername != "" {
 		a.pullSecret = "ump-registry-" + shortHash(cfg.InstanceID)

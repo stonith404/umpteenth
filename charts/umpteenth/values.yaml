@@ -91,6 +91,8 @@ sandbox:
   podSecurityLevel: ""
   # A RuntimeClass such as gvisor or kata for stronger isolation
   runtimeClass: ""
+  # How much disk a sandbox may fill before Kubernetes evicts it; the app's default of 10Gi when empty
+  ephemeralStorage: ""
   # Nodes sandbox and build pods run on
   nodeSelector: {}
   # Taints they tolerate, as key, operator, value and effect

@@ -160,6 +160,7 @@ func (env *testEnv) newTestAdapter(t *testing.T) sandbox.Adapter {
 		BootstrapImage:       os.Getenv("SANDBOXTEST_BOOTSTRAP_IMAGE"),
 		BuildImage:           "moby/buildkit:v0.33.1-rootless",
 		RuntimeClass:         os.Getenv("SANDBOXTEST_RUNTIME_CLASS"),
+		EphemeralStorage:     "512Mi",
 		Registry:             os.Getenv("SANDBOXTEST_REGISTRY"),
 		InsecureRegistry:     insecure,
 		BrokerHost:           env.brokerHost,
@@ -211,6 +212,21 @@ func TestSecurityDefaults(t *testing.T) {
 	_, err = sb.Exec(ctx, sandbox.ExecRequest{Cmd: []string{"sh", "-c", `echo "$JOB_SECRET" "$REQUEST_VAR"; cat /proc/[0-9]*/cmdline 2>/dev/null | tr '\0' ' ' | grep -c 'request-[s]ecret' || true`}, Env: map[string]string{"REQUEST_VAR": "request-secret"}, Stdout: &out})
 	require.NoError(t, err)
 	require.Equal(t, "hidden request-secret\n0\n", out.String())
+}
+
+func TestFullDiskEvictsTheSandbox(t *testing.T) {
+	env := requireCluster(t)
+	a := env.newTestAdapter(t)
+	ctx := t.Context()
+	require.NoError(t, a.Prepare(ctx))
+	sb, err := a.Create(ctx, sandbox.Spec{RunID: "sbt-disk-" + randomID(4), JobID: "job-disk", WorkspaceID: "ws", TTL: time.Hour})
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = a.Destroy(context.Background(), sb.ID()) })
+
+	// The kubelet measures disk usage periodically, so the command has to outlive the write
+	// The error doesn't always name the eviction, since a pod whose ump init exits first is recorded as completed
+	_, err = sb.Exec(ctx, sandbox.ExecRequest{Cmd: []string{"sh", "-c", "head -c 600M /dev/zero > /workspace/fill && sleep 120"}, Timeout: 3 * time.Minute})
+	require.ErrorIs(t, err, sandbox.ErrSandboxGone)
 }
 
 // adapterOf unwraps the adapter behind New's result

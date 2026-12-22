@@ -134,6 +134,10 @@ spec:
             - name: SANDBOX_KUBERNETES_RUNTIME_CLASS
               value: {{ . | quote }}
             {{- end }}
+            {{- with .Values.sandbox.ephemeralStorage }}
+            - name: SANDBOX_KUBERNETES_EPHEMERAL_STORAGE
+              value: {{ . | quote }}
+            {{- end }}
             {{- if include "umpteenth.buildkit" . }}
             - name: SANDBOX_KUBERNETES_BUILDKIT_ADDRESS
               value: {{ printf "tcp://%s-buildkit.%s.svc:1234" (include "umpteenth.fullname" .) (include "umpteenth.sandboxNamespace" .) | quote }}

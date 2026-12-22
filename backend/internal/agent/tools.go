@@ -97,7 +97,7 @@ func (s *SandboxTools) exec(ctx context.Context, callID, argv0, command string, 
 	})
 	if err != nil {
 		if errors.Is(err, sandbox.ErrSandboxGone) {
-			return Errorf("The sandbox is gone (it may have run out of memory). The run cannot continue.")
+			return Errorf("The sandbox is gone (it may have run out of memory or disk space). The run cannot continue.")
 		}
 		// A command the run's end cut off did start, so it says why it stopped and keeps the output it had streamed
 		if ctx.Err() != nil {
