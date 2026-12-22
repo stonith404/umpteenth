@@ -167,7 +167,7 @@
 	onMount(() => {
 		const unsubscribe = subscribeWorkspaceEvents({
 			onRun,
-			onReconnect: () => void dataTable?.refresh()
+			onOpen: () => void dataTable?.refresh()
 		});
 		return () => {
 			unsubscribe();
@@ -197,8 +197,11 @@
 			return;
 		}
 
-		// Only newly created runs matter here, status changes of runs on other pages don't
-		if (event.status !== 'queued' && event.status !== 'skipped') return;
+		// Status changes of runs on other pages don't matter, but a page that is just loading may show this run with its previous status
+		if (event.status !== 'queued' && event.status !== 'skipped') {
+			if (dataTable.isLoading()) scheduleTableRefresh();
+			return;
+		}
 		if (isDefaultView) {
 			scheduleTableRefresh();
 		} else {

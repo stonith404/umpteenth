@@ -130,7 +130,7 @@
 				if (event.status === 'pending') return;
 				if (dataTable?.getRows().some((job) => job.id === event.jobId)) void dataTable?.refresh();
 			},
-			onReconnect: () => void dataTable?.refresh()
+			onOpen: () => void dataTable?.refresh()
 		})
 	);
 </script>

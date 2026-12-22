@@ -200,6 +200,29 @@ test('Admins delete finished runs from their page and from the runs table', asyn
 	await expect(page.getByText('No runs yet')).toBeVisible();
 });
 
+test('The run list catches up with a run that started before its live updates connected', async ({
+	page
+}) => {
+	const job = await runUtil.createJob(page.request, 'Early job');
+
+	// The list loads while the live updates are still connecting
+	let connect!: () => void;
+	const connected = new Promise<void>((resolve) => (connect = resolve));
+	await page.route('**/api/events', async (route) => {
+		await connected;
+		await route.continue();
+	});
+	await page.goto('/runs');
+	await expect(page.getByText('No runs yet')).toBeVisible();
+
+	const runId = await runUtil.startBusyRun(page.request, job.id);
+	connect();
+	await expect(
+		page.getByRole('table', { name: 'Runs' }).getByRole('row', { name: /Early job/ })
+	).toContainText('Running');
+	await runUtil.cancelRun(page.request, runId);
+});
+
 test('A running run cannot be deleted until it has finished', async ({ page }) => {
 	const job = await runUtil.createJob(page.request, 'Busy job');
 	await runUtil.scriptModel(

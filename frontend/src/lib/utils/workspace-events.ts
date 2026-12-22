@@ -10,8 +10,8 @@ export type WorkspaceEventListener = {
 	onRun?: (event: WorkspaceEvent) => void;
 	// Reflection on a run started or finished, which may have changed the job's playbook
 	onReflection?: (event: WorkspaceEvent) => void;
-	// The connection came back after a drop, so events may have been missed and views should reload
-	onReconnect?: () => void;
+	// The stream opened, for the first time or after a drop, so a view whose data loaded before that may have missed events and should reload
+	onOpen?: () => void;
 };
 
 const EVENTS_URL = '/api/events';
@@ -20,7 +20,6 @@ const RETRY_MS = 5_000;
 const listeners = new Set<WorkspaceEventListener>();
 let source: EventSource | null = null;
 let retryTimer: ReturnType<typeof setTimeout> | undefined;
-let dropped = false;
 
 function connect() {
 	source = new EventSource(EVENTS_URL);
@@ -40,14 +39,10 @@ function connect() {
 	});
 
 	source.addEventListener('open', () => {
-		if (!dropped) return;
-		dropped = false;
-		for (const listener of listeners) listener.onReconnect?.();
+		for (const listener of listeners) listener.onOpen?.();
 	});
 
 	source.addEventListener('error', () => {
-		dropped = true;
-
 		// EventSource retries by itself after network errors, but gives up for good on a failed HTTP response such as a proxy error
 		if (source?.readyState === EventSource.CLOSED) {
 			source = null;
@@ -71,18 +66,16 @@ export function subscribeWorkspaceEvents(listener: WorkspaceEventListener): () =
 		source = null;
 		clearTimeout(retryTimer);
 		retryTimer = undefined;
-		dropped = false;
 	};
 }
 
 // Reconnects the stream after the session moved to another workspace, whose events the open connection doesn't carry
-// Views that stay mounted across the switch keep their subscription and get onReconnect to reload
+// Views that stay mounted across the switch keep their subscription and get onOpen to reload
 export function resetWorkspaceEvents() {
 	source?.close();
 	source = null;
 	clearTimeout(retryTimer);
 	retryTimer = undefined;
-	dropped = listeners.size > 0;
 	if (listeners.size > 0) connect();
 }
 

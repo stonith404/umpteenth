@@ -73,7 +73,7 @@
 			onRun: (event) => {
 				if (event.runId === run.id && event.deleted && !deleting) void refreshAll();
 			},
-			onReconnect: () => void refetch()
+			onOpen: () => void refetch()
 		});
 		return () => {
 			stream.stop();

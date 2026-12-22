@@ -448,6 +448,11 @@
 		return load(untrack(() => query));
 	}
 
+	// Whether a load is in flight, whose response may predate a live event that arrives meanwhile
+	export function isLoading() {
+		return loading;
+	}
+
 	// Patches a row on the current page in place, without refetching or reordering (used for live updates)
 	export function updateRow(id: string, patch: Partial<TData> | ((row: TData) => TData)) {
 		rows = rows.map((row) => {

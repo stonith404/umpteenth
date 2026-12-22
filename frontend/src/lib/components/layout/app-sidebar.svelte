@@ -56,7 +56,7 @@
 		runningJobs = new Set(result.data.items.map((run) => run.jobId)).size;
 	}
 
-	// The counts follow the workspace's live events, and reload after a dropped connection or a workspace switch
+	// The counts follow the workspace's live events, and reload whenever the stream opens, such as after a dropped connection or a workspace switch
 	onMount(() => {
 		let timer: ReturnType<typeof setTimeout> | undefined;
 		void loadRunningJobs();
@@ -69,7 +69,7 @@
 			onReflection: (event) => {
 				if (event.status !== 'pending') void openSuggestions.refresh();
 			},
-			onReconnect: () => {
+			onOpen: () => {
 				void loadRunningJobs();
 				void openSuggestions.refresh();
 			}

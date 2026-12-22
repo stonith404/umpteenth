@@ -95,7 +95,7 @@
 				if (event.jobId === job.id && event.status !== 'pending')
 					void invalidateAfterNavigation('app:job');
 			},
-			onReconnect: () => void invalidateAfterNavigation('app:job')
+			onOpen: () => void invalidateAfterNavigation('app:job')
 		})
 	);
 </script>

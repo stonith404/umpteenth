@@ -111,7 +111,7 @@
 		const skeletonTimer = setTimeout(() => (skeletonDue = true), SKELETON_DELAY_MS);
 		const unsubscribe = subscribeWorkspaceEvents({
 			onRun: scheduleReload,
-			onReconnect: scheduleReload
+			onOpen: scheduleReload
 		});
 		return () => {
 			unsubscribe();

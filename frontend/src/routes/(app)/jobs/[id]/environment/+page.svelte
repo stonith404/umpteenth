@@ -226,7 +226,7 @@
 			onReflection: (event) => {
 				if (event.jobId === job.id && event.status !== 'pending') void followNewVersion();
 			},
-			onReconnect: () => void followNewVersion()
+			onOpen: () => void followNewVersion()
 		})
 	);
 
