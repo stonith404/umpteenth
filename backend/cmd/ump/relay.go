@@ -9,7 +9,7 @@ import (
 	"os"
 	"time"
 
-	"github.com/stonith404/umpteenth/backend/internal/utils/connshare"
+	"github.com/stonith404/umpteenth/backend/internal/utils/shares"
 )
 
 // maxRelayConns caps concurrent connections so a misbehaving sandbox cannot exhaust the relay's file descriptors
@@ -58,7 +58,7 @@ func runRelay(args []string) int {
 func serveRelay(ln net.Listener, target string, dialTimeout time.Duration) {
 	slots := make(chan struct{}, maxRelayConns)
 	// Every sandbox sits alone on a run network of its own, so its address identifies it
-	shares := connshare.New(maxRelayConnsPerSource)
+	sources := shares.New(maxRelayConnsPerSource)
 	for {
 		conn, err := ln.Accept()
 		if errors.Is(err, net.ErrClosed) {
@@ -71,7 +71,7 @@ func serveRelay(ln net.Listener, target string, dialTimeout time.Duration) {
 		}
 
 		// A sandbox over its share is turned away instead of blocking the accept loop every other sandbox depends on
-		release, ok := shares.Acquire(conn)
+		release, ok := sources.Acquire(shares.Source(conn))
 		if !ok {
 			_ = conn.Close()
 			continue

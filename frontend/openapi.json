@@ -5649,7 +5649,7 @@
 						},
 						"description": "OK"
 					},
-					"default": {
+					"429": {
 						"content": {
 							"application/json": {
 								"schema": {
@@ -5657,7 +5657,17 @@
 								}
 							}
 						},
-						"description": "Error"
+						"description": "Too Many Requests"
+					},
+					"500": {
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/Body"
+								}
+							}
+						},
+						"description": "Internal Server Error"
 					}
 				},
 				"tags": ["Runs"]
@@ -8904,6 +8914,16 @@
 							}
 						},
 						"description": "Unprocessable Entity"
+					},
+					"429": {
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/Body"
+								}
+							}
+						},
+						"description": "Too Many Requests"
 					},
 					"500": {
 						"content": {

@@ -11,6 +11,7 @@ import (
 	"github.com/danielgtaylor/huma/v2"
 	"github.com/danielgtaylor/huma/v2/sse"
 
+	"github.com/stonith404/umpteenth/backend/internal/apperror"
 	"github.com/stonith404/umpteenth/backend/internal/events"
 	"github.com/stonith404/umpteenth/backend/internal/httpserver"
 	"github.com/stonith404/umpteenth/backend/internal/middleware"
@@ -58,6 +59,9 @@ const (
 	streamAuthCheck = 10 * time.Second
 	// streamPageSize is how many persisted events one database read loads while catching a stream up
 	streamPageSize = 1000
+	// maxStreamsPerPerson is how many streams one person has open on a replica, since each one keeps polling the database
+	// A browser tab opens two at most, so this leaves room for 25 tabs
+	maxStreamsPerPerson = 50
 )
 
 type streamAuthorizationCheck func(context.Context) error
@@ -92,12 +96,13 @@ func watchStreamAuthorization(ctx context.Context, cancel context.CancelFunc, ch
 
 func (m *Module) registerStreams(api huma.API, auth huma.Middlewares) {
 	op := httpserver.Operation("stream-run", http.MethodGet, "/api/runs/{id}/stream", "Runs")
-	op.Middlewares = append(slices.Clone(auth), m.requireRun)
-	op.Errors = []int{http.StatusNotFound}
+	op.Middlewares = append(slices.Clone(auth), m.requireRun, m.limitStreams)
+	op.Errors = []int{http.StatusNotFound, http.StatusTooManyRequests}
 	sse.Register(api, op, map[string]any{"event": EventDto{}, "delta": DeltaDto{}, "status": StatusDto{}, "end": EndDto{}}, m.streamRun)
 
 	wsOp := httpserver.Operation("stream-workspace-events", http.MethodGet, "/api/events", "Runs")
-	wsOp.Middlewares = auth
+	wsOp.Middlewares = append(slices.Clone(auth), m.limitStreams)
+	wsOp.Errors = []int{http.StatusTooManyRequests}
 	sse.Register(api, wsOp, map[string]any{"run": WorkspaceEventDto{}}, m.streamWorkspace)
 }
 
@@ -108,6 +113,17 @@ func (m *Module) requireRun(ctx huma.Context, next func(huma.Context)) {
 		httpserver.WriteError(ctx, err)
 		return
 	}
+	next(ctx)
+}
+
+// limitStreams refuses a stream before it starts while the person behind it has too many open already
+func (m *Module) limitStreams(ctx huma.Context, next func(huma.Context)) {
+	release, ok := m.streams.Acquire(principal.CallerID(ctx.Context()))
+	if !ok {
+		httpserver.WriteError(ctx, apperror.New(apperror.CodeRateLimited, http.StatusTooManyRequests, "Too many live views are open already, close some of them first"))
+		return
+	}
+	defer release()
 	next(ctx)
 }
 

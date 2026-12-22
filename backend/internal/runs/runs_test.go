@@ -27,6 +27,7 @@ import (
 	"github.com/stonith404/umpteenth/backend/internal/runs/runsdb"
 	"github.com/stonith404/umpteenth/backend/internal/storage"
 	"github.com/stonith404/umpteenth/backend/internal/testutil"
+	"github.com/stonith404/umpteenth/backend/internal/utils/shares"
 )
 
 // newModuleForTest wires the parts of the module that work without an actor host
@@ -35,6 +36,7 @@ func newModuleForTest(t *testing.T, db *database.DB, bus events.Bus) *Module {
 	m := &Module{
 		deps:    Dependencies{DB: db, Bus: bus, Storage: storage.NewDatabaseStorage(db)},
 		queries: runsdb.New(db),
+		streams: shares.New(maxStreamsPerPerson),
 	}
 	m.store = &store{queries: m.queries}
 	return m
@@ -225,6 +227,33 @@ func TestStreamsEndWhenTheServerShutsDown(t *testing.T) {
 	start := time.Now()
 	require.NoError(t, srv.Shutdown(ctx))
 	require.Less(t, time.Since(start), 2*time.Second)
+}
+
+func TestOnePersonCannotOpenStreamsWithoutEnd(t *testing.T) {
+	db := testutil.NewDatabaseForTest(t)
+	wid := testutil.SeedWorkspace(t, db)
+	m := newModuleForTest(t, db, events.NewLocalBus())
+	m.streams = shares.New(1)
+	_, api := humatest.New(t)
+	m.registerStreams(api, huma.Middlewares{func(ctx huma.Context, next func(huma.Context)) {
+		next(huma.WithContext(ctx, principal.WithPrincipal(ctx.Context(), principal.Principal{WorkspaceID: wid, UserID: ctx.Header("X-User")})))
+	}})
+
+	// Someone at their limit is refused before the stream starts, while everyone else's still open
+	release, ok := m.streams.Acquire("ada")
+	require.True(t, ok)
+	require.Equal(t, http.StatusTooManyRequests, api.Get("/api/events", "X-User: ada").Code)
+	ctx, cancel := context.WithTimeout(t.Context(), 100*time.Millisecond)
+	defer cancel()
+	require.Equal(t, http.StatusOK, api.GetCtx(ctx, "/api/events", "X-User: bob").Code)
+
+	// A closed stream gives its place back
+	release()
+	for range 2 {
+		ctx, cancel := context.WithTimeout(t.Context(), 100*time.Millisecond)
+		defer cancel()
+		require.Equal(t, http.StatusOK, api.GetCtx(ctx, "/api/events", "X-User: ada").Code)
+	}
 }
 
 // statusProbeBus records the run's stored status whenever an event notification of that run is published

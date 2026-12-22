@@ -26,6 +26,7 @@ import (
 	"github.com/stonith404/umpteenth/backend/internal/runs/runsdb"
 	"github.com/stonith404/umpteenth/backend/internal/sandbox"
 	"github.com/stonith404/umpteenth/backend/internal/storage"
+	"github.com/stonith404/umpteenth/backend/internal/utils/shares"
 )
 
 // Triggerer starts a new run of a job through its actor, used for retries
@@ -80,13 +81,14 @@ type Module struct {
 
 	pool     *taskpool.TaskPoolService
 	cancels  *signal.SignalService
+	streams  *shares.Shares
 	runner   *runner.Runner
 	jobs     Triggerer
 	notifier runner.Notifier
 }
 
 func New(deps Dependencies) (*Module, error) {
-	m := &Module{deps: deps, queries: runsdb.New(deps.DB)}
+	m := &Module{deps: deps, queries: runsdb.New(deps.DB), streams: shares.New(maxStreamsPerPerson)}
 	m.store = &store{queries: m.queries}
 
 	// The run queue is a Francis taskpool, so queued runs survive restarts and spread across replicas

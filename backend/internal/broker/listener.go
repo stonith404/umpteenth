@@ -7,7 +7,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/stonith404/umpteenth/backend/internal/utils/connshare"
+	"github.com/stonith404/umpteenth/backend/internal/utils/shares"
 )
 
 // defaultSniffTimeout is how long a new connection may take to send its first byte, which tells SOCKS5 from HTTP
@@ -24,7 +24,7 @@ func (b *Broker) Listener(ln net.Listener) net.Listener {
 		if b.deps.Live != nil {
 			b.deps.Live.RevokeProxies()
 		}
-	}, sniffTimeout: b.sniffTimeout, shares: connshare.New(maxConnsPerSource), accepted: make(chan accepted), done: make(chan struct{})}
+	}, sniffTimeout: b.sniffTimeout, shares: shares.New(maxConnsPerSource), accepted: make(chan accepted), done: make(chan struct{})}
 	go m.acceptLoop()
 	return m
 }
@@ -33,7 +33,7 @@ type muxListener struct {
 	net.Listener
 	serveSOCKS   func(net.Conn)
 	sniffTimeout time.Duration
-	shares       *connshare.Shares
+	shares       *shares.Shares
 	accepted     chan accepted
 	done         chan struct{}
 	closeOnce    sync.Once
@@ -64,7 +64,7 @@ func (m *muxListener) acceptLoop() {
 		}
 
 		// A sandbox over its share is turned away, so it can't use up the memory and file descriptors every other run depends on
-		release, ok := m.shares.Acquire(conn)
+		release, ok := m.shares.Acquire(shares.Source(conn))
 		if !ok {
 			_ = conn.Close()
 			continue
