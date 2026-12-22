@@ -1,3 +1,33 @@
+## v0.7.0
+
+### Features
+
+- pick a model and reasoning effort for each role, per workspace and per job ([a6e9112](https://github.com/stonith404/umpteenth/commit/a6e9112f20efa450dcc3b36534b84c232238563b) by @stonith404)
+- show open suggestions on the dashboard ([08cd219](https://github.com/stonith404/umpteenth/commit/08cd219bb0f341c9f214ff96d1ff823dfc191df3) by @stonith404)
+
+### Bug Fixes
+
+- bucket the dashboard's charts by the viewer's time zone instead of UTC ([cba344d](https://github.com/stonith404/umpteenth/commit/cba344d456a390b7638a2c3b4d0f4c0fb3c9e4f6) by @stonith404)
+- check toolkit scripts and learnings against a changed instruction ([d7c6ea9](https://github.com/stonith404/umpteenth/commit/d7c6ea942a9833051743002e2b6d203f7d4734f1) by @stonith404)
+- keep a changed instruction pending when reflection's fixes are rejected ([85c9bbc](https://github.com/stonith404/umpteenth/commit/85c9bbcaeea34e3f762e01377d16a6c69703ebbf) by @stonith404)
+- let shadow runs accept playbook fixes for a changed instruction ([6f41f50](https://github.com/stonith404/umpteenth/commit/6f41f509a986b19a5921585440f40fe639708a9f) by @stonith404)
+- send Gemini's thought signatures back with tool calls ([1f13519](https://github.com/stonith404/umpteenth/commit/1f135193d7b535ba097ab6acf21e9d109cd9f325) by @stonith404)
+- let reasoning models think past the output cap of reflection and job compile ([302f139](https://github.com/stonith404/umpteenth/commit/302f13942d93f1bc8561ae491034dc1657bee6ae) by @stonith404)
+- retry when an overloaded provider ends a stream ([f4bea64](https://github.com/stonith404/umpteenth/commit/f4bea642b9208a0214744acb780c150ffc697e90) by @stonith404)
+- ask again when reflection leaves out its changes ([4a2219e](https://github.com/stonith404/umpteenth/commit/4a2219e0eedfa9624f80d4379969d4956af3141c) by @stonith404)
+- keep a reflection that ends slightly over the playbook's budget ([b52b594](https://github.com/stonith404/umpteenth/commit/b52b5948df6af7adba6437031fc3fdb767f4983b) by @stonith404)
+- refuse a CPU limit above what the Docker host has ([de41052](https://github.com/stonith404/umpteenth/commit/de4105253c9517a22ca594b0816517a60f458f1f) by @stonith404)
+- tell a run with deleted events apart from one that made no calls when graduating a job ([40c3002](https://github.com/stonith404/umpteenth/commit/40c30024c5e95ae7ff6a7e273c43f6f311e46364) by @stonith404)
+
+### Other
+
+- bump Go to 1.27.5 ([a8faddf](https://github.com/stonith404/umpteenth/commit/a8faddf46ed384fc413c2c14afa426735eda72bf) by @stonith404)
+
+### Dependencies
+
+- **deps:** Bump taiki-e/install-action ([#38](https://github.com/stonith404/umpteenth/pull/38) by @dependabot[bot])
+
+**Full Changelog**: https://github.com/stonith404/umpteenth/compare/v0.6.0...v0.7.0
 ## v0.6.0
 
 ### Features
