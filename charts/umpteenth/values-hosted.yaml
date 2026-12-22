@@ -1,0 +1,52 @@
+# Umpteenth as a hosted service, where people you don't know write the jobs
+# Everything here is the same for every such installation, so put yours into a second file and install with both: helm install … -f values-hosted.yaml -f site.yaml
+# Your file needs app.url, the ingress, a sign-in provider under config.auth.providers with yourself as its admin, and the public addresses of your nodes under config.network.blocked_targets
+#
+# The cluster needs, before the install:
+# - A network plugin that enforces NetworkPolicies
+# - Nodes for sandboxes only, with gVisor, no swap, the kubelet's podPidsLimit set, the label umpteenth.dev/sandboxes=true and the taint umpteenth.dev/sandboxes=true:NoSchedule
+# - A RuntimeClass named gvisor
+# - The Secrets named below, in the release namespace
+
+app:
+  encryptionKey:
+    # Holds the key under encryption-key; keep a copy outside the cluster, since stored secrets can't be decrypted without it
+    existingSecret: umpteenth-encryption-key
+
+# A Postgres with backups instead of the bundled one
+postgresql:
+  enabled: false
+database:
+  # Holds the postgres:// URL under connection-string
+  existingSecret: umpteenth-database
+
+config:
+  auth:
+    passkeys:
+      # With passkeys on, whoever opens the fresh instance first becomes its admin
+      enabled: false
+  workspaces:
+    # Without workspaces, everyone who signs in shares one and sees each other's jobs
+    enabled: true
+  network:
+    # Model providers, MCP servers and webhooks that people enter must not lead into the cluster
+    allow_private_targets: false
+
+sandbox:
+  # Umpteenth manages Secrets in the sandbox namespace, so its own stay out of there
+  namespace: umpteenth-sandboxes
+  createNamespace: true
+  runtimeClass: gvisor
+  # Whoever escapes a sandbox lands on a node without Umpteenth or anyone's credentials but those of other sandboxes
+  nodeSelector:
+    umpteenth.dev/sandboxes: "true"
+  tolerations:
+    - key: umpteenth.dev/sandboxes
+      value: "true"
+      effect: NoSchedule
+  allowUnrestrictedNetwork: false
+  # Left empty on purpose: the egress proxy then refuses every private address, even for jobs with Allow private network
+  clusterRanges: []
+  # Left empty on purpose: image builds run outside gVisor, so jobs can't use Dockerfiles
+  registry:
+    repository: ""

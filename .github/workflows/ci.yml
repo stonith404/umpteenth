@@ -112,6 +112,7 @@ jobs:
             "--set ingress.enabled=true --set ingress.host=umpteenth.example.com --set sandbox.namespace=umpteenth-sandboxes --set sandbox.createNamespace=true --set sandbox.registry.repository=ghcr.io/acme/jobs --set sandbox.registry.username=bot --set sandbox.registry.password=secret"
             "--set replicaCount=1 --set postgresql.enabled=false --set persistence.enabled=true --set fileStorage.backend=filesystem"
             "-f tests/setup/values-kind.yaml"
+            "-f charts/umpteenth/values-hosted.yaml"
           )
           for variant in "${variants[@]}"; do
             read -ra args <<< "$variant"
