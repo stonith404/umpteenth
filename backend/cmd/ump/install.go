@@ -44,6 +44,23 @@ func runInstall(args []string) int {
 	return 0
 }
 
+// pinOwnPath makes sure the path this binary was started from keeps leading to this binary, since the adapter goes on to run it from there as root
+// An image could otherwise have a link on the way that belongs to the agent, or let the agent rename a folder in the root directory
+func pinOwnPath() error {
+	self := os.Args[0]
+	real, err := filepath.EvalSymlinks(self)
+	if err != nil {
+		return err
+	}
+	if real != self {
+		return fmt.Errorf("the image has a link on the way to %s, which has to be made of plain directories", filepath.Dir(self))
+	}
+	if err := os.Lchown("/", 0, 0); err != nil {
+		return err
+	}
+	return os.Chmod("/", 0o755) // #nosec G302 -- every user has to get into the root directory
+}
+
 // installLayout creates what the Docker adapter copies into a sandbox before it starts: the ump CLI, the agent's directories and the shim's run directory
 // Adapters that can only start a sandbox from its image, such as Kubernetes, have ump init do it instead, before any command can run
 func installLayout(proxied bool) error {

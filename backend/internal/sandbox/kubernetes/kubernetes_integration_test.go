@@ -6,6 +6,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"io"
 	"log/slog"
 	"net"
 	"net/url"
@@ -212,6 +213,42 @@ func TestSecurityDefaults(t *testing.T) {
 	_, err = sb.Exec(ctx, sandbox.ExecRequest{Cmd: []string{"sh", "-c", `echo "$JOB_SECRET" "$REQUEST_VAR"; cat /proc/[0-9]*/cmdline 2>/dev/null | tr '\0' ' ' | grep -c 'request-[s]ecret' || true`}, Env: map[string]string{"REQUEST_VAR": "request-secret"}, Stdout: &out})
 	require.NoError(t, err)
 	require.Equal(t, "hidden request-secret\n0\n", out.String())
+}
+
+func TestAnImageCannotLetTheAgentReplaceUmp(t *testing.T) {
+	env := requireCluster(t)
+	a, ok := env.newTestAdapter(t).(*Builder)
+	if !ok {
+		t.Skip("set SANDBOXTEST_REGISTRY to build the images")
+	}
+	ctx := t.Context()
+	require.NoError(t, a.Prepare(ctx))
+
+	// create starts a sandbox from a small image with one build step
+	create := func(name, step string) (sandbox.Sandbox, error) {
+		jobID := name + "-" + randomID(4)
+		tag := os.Getenv("SANDBOXTEST_REGISTRY") + "/job-" + jobID + ":1"
+		_, err := a.BuildImage(ctx, sandbox.BuildSpec{WorkspaceID: "ws", Tag: tag, Logs: io.Discard, Timeout: 5 * time.Minute, Dockerfile: "FROM busybox:1\nRUN " + step + "\n"})
+		require.NoError(t, err)
+		t.Cleanup(func() { _ = a.RemoveImage(context.Background(), tag) })
+		sb, err := a.Create(ctx, sandbox.Spec{RunID: "sbt-" + jobID, JobID: jobID, WorkspaceID: "ws", Image: tag, TTL: time.Hour})
+		if err == nil {
+			t.Cleanup(func() { _ = a.Destroy(context.Background(), sb.ID()) })
+		}
+		return sb, err
+	}
+
+	// A link on the way to the read-only volume could be pointed elsewhere by the agent, so such an image doesn't start
+	_, err := create("link", "mkdir -p /home/a/real && ln -s /home/a/real /home/a/link && chown -Rh 1000:1000 /home/a && rm -rf /opt && ln -s /home/a/link /opt")
+	require.ErrorContains(t, err, "has a link on the way")
+
+	// An agent that owns the folders on the way can't move them
+	sb, err := create("owner", "mkdir -p /opt && chown 1000:1000 / /opt")
+	require.NoError(t, err)
+	var out stringsBuilder
+	_, err = sb.Exec(ctx, sandbox.ExecRequest{Cmd: []string{"sh", "-c", "mv /opt /moved 2>/dev/null || mv /opt/umpteenth /opt/moved 2>/dev/null || echo refused"}, Stdout: &out})
+	require.NoError(t, err)
+	require.Equal(t, "refused\n", out.String())
 }
 
 func TestFullDiskEvictsTheSandbox(t *testing.T) {

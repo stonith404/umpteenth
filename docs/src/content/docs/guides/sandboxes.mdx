@@ -23,6 +23,7 @@ Runs use `ghcr.io/stonith404/umpteenth-sandbox:latest`, a Debian trixie-slim ima
 
 To start from another image, set **Default image** under **Settings → General → Sandbox defaults** for the workspace, or **Base image** in a job's **Sandbox** card for that job alone.
 A custom image needs `bash` and an `amd64` or `arm64` build, because Umpteenth runs commands with `bash -lc` and ships its `ump` CLI for those two architectures.
+On Kubernetes, `/opt` in the image can't be a link, or the run fails with `the image has a link on the way to /opt/umpteenth`.
 Umpteenth pulls an image only if the Docker host lacks it, so after you push a new version under the same tag, run `docker pull` on the host.
 
 ## A Dockerfile per job

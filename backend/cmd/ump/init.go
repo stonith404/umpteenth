@@ -34,6 +34,10 @@ func runInit(args []string) int {
 
 	// A sandbox without its layout is useless, so a failure ends it right away and the adapter sees why
 	if *install {
+		if err := pinOwnPath(); err != nil {
+			errorf("init", "%v", err)
+			return 1
+		}
 		if err := installLayout(*proxied); err != nil {
 			errorf("init", "failed to set up the sandbox: %v", err)
 			return 1

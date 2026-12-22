@@ -75,6 +75,7 @@ const (
 	// bootstrapDir is where the init container leaves the ump CLI for the sandbox to install
 	bootstrapDir = "/opt/umpteenth"
 	// bootstrapUmp is the ump CLI on that volume, which the sandbox mounts read-only, so the adapter's root execs run it rather than a copy the agent could replace
+	// ump init makes sure the agent can't lead the path elsewhere either
 	bootstrapUmp = bootstrapDir + "/ump"
 	// runDir holds the exec shim's pid files; it lives outside /ump so the agent user cannot swap it out
 	runDir = "/run/ump"
