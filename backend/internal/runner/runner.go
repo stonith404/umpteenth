@@ -606,7 +606,6 @@ func (r *Runner) collectDir(ctx context.Context, sb sandbox.Sandbox, dir, prefix
 	}
 	defer archive.Close()
 
-	// The archive fails once it grows past the limit, which bounds every file in it too
 	tr := tar.NewReader(archive)
 	var collected []string
 	for {
@@ -620,6 +619,12 @@ func (r *Runner) collectDir(ctx context.Context, sb sandbox.Sandbox, dir, prefix
 		if hdr.Typeflag != tar.TypeReg {
 			continue
 		}
+
+		// A sparse file unpacks to far more than it takes up in the archive, so the archive's own limit doesn't bound the files
+		if hdr.Size > limit {
+			return collected, fmt.Errorf("%w: the files are larger than allowed", sandbox.ErrOutputTooLarge)
+		}
+		limit -= hdr.Size
 
 		// Entry names are relative to the directory, and cleaning them keeps every stored name under the prefix
 		name := strings.TrimPrefix(path.Clean("/"+hdr.Name), "/")
