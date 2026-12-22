@@ -6,10 +6,16 @@ import (
 	"net"
 	"sync"
 	"time"
+
+	"github.com/stonith404/umpteenth/backend/internal/utils/connshare"
 )
 
 // defaultSniffTimeout is how long a new connection may take to send its first byte, which tells SOCKS5 from HTTP
 const defaultSniffTimeout = 10 * time.Second
+
+// maxConnsPerSource is how many connections one address may hold open, since each takes memory before it has shown a token
+// It is as many as the Docker relay forwards, which connects from a single address for all sandboxes of the replica
+const maxConnsPerSource = 512
 
 // Listener lets the SOCKS5 proxy share the broker port with HTTP, so sandboxes and the relay only ever need that one port
 // SOCKS5 connections open with the version byte 5, which no HTTP request starts with, and every other connection goes on to the HTTP server
@@ -18,7 +24,7 @@ func (b *Broker) Listener(ln net.Listener) net.Listener {
 		if b.deps.Live != nil {
 			b.deps.Live.RevokeProxies()
 		}
-	}, sniffTimeout: b.sniffTimeout, accepted: make(chan accepted), done: make(chan struct{})}
+	}, sniffTimeout: b.sniffTimeout, shares: connshare.New(maxConnsPerSource), accepted: make(chan accepted), done: make(chan struct{})}
 	go m.acceptLoop()
 	return m
 }
@@ -27,6 +33,7 @@ type muxListener struct {
 	net.Listener
 	serveSOCKS   func(net.Conn)
 	sniffTimeout time.Duration
+	shares       *connshare.Shares
 	accepted     chan accepted
 	done         chan struct{}
 	closeOnce    sync.Once
@@ -55,7 +62,14 @@ func (m *muxListener) acceptLoop() {
 			}
 			continue
 		}
-		go m.route(conn)
+
+		// A sandbox over its share is turned away, so it can't use up the memory and file descriptors every other run depends on
+		release, ok := m.shares.Acquire(conn)
+		if !ok {
+			_ = conn.Close()
+			continue
+		}
+		go m.route(&sharedConn{Conn: conn, release: sync.OnceFunc(release)})
 	}
 }
 
@@ -99,6 +113,17 @@ func (m *muxListener) Close() error {
 		}
 	})
 	return m.Listener.Close()
+}
+
+// sharedConn gives back its place in the source's share when it closes
+type sharedConn struct {
+	net.Conn
+	release func()
+}
+
+func (c *sharedConn) Close() error {
+	c.release()
+	return c.Conn.Close()
 }
 
 // peekedConn reads through the reader that peeked at the first byte, so that byte isn't lost

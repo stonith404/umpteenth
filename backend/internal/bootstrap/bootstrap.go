@@ -143,8 +143,9 @@ func httpService(addr string, handler http.Handler, wrap func(net.Listener) net.
 			Handler:           handler,
 			ReadHeaderTimeout: 10 * time.Second,
 			// Idle keep-alive connections are closed, so a sandbox can't pile them up on the broker until the process runs out of file descriptors
-			IdleTimeout:    2 * time.Minute,
-			MaxHeaderBytes: 1 << 20,
+			IdleTimeout: 2 * time.Minute,
+			// Headers are held in memory before anyone has signed in or shown a token, and 32 KiB is what reverse proxies commonly allow too
+			MaxHeaderBytes: 32 << 10,
 		}
 		// The SSE streams never finish on their own, so they end when shutdown starts instead of holding it until its deadline
 		httpserver.EndStreamsOnShutdown(srv)

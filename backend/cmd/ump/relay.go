@@ -7,8 +7,9 @@ import (
 	"io"
 	"net"
 	"os"
-	"sync"
 	"time"
+
+	"github.com/stonith404/umpteenth/backend/internal/utils/connshare"
 )
 
 // maxRelayConns caps concurrent connections so a misbehaving sandbox cannot exhaust the relay's file descriptors
@@ -56,7 +57,8 @@ func runRelay(args []string) int {
 // serveRelay accepts connections until the listener is closed and pipes each one to target
 func serveRelay(ln net.Listener, target string, dialTimeout time.Duration) {
 	slots := make(chan struct{}, maxRelayConns)
-	shares := relayShares{conns: map[string]int{}}
+	// Every sandbox sits alone on a run network of its own, so its address identifies it
+	shares := connshare.New(maxRelayConnsPerSource)
 	for {
 		conn, err := ln.Accept()
 		if errors.Is(err, net.ErrClosed) {
@@ -69,8 +71,8 @@ func serveRelay(ln net.Listener, target string, dialTimeout time.Duration) {
 		}
 
 		// A sandbox over its share is turned away instead of blocking the accept loop every other sandbox depends on
-		source := relaySource(conn)
-		if !shares.acquire(source) {
+		release, ok := shares.Acquire(conn)
+		if !ok {
 			_ = conn.Close()
 			continue
 		}
@@ -80,47 +82,11 @@ func serveRelay(ln net.Listener, target string, dialTimeout time.Duration) {
 		go func() {
 			defer func() {
 				<-slots
-				shares.release(source)
+				release()
 			}()
 			relayConn(conn, target, dialTimeout)
 		}()
 	}
-}
-
-// relayShares counts the connections each source address holds, so no single sandbox can take every slot of the relay
-type relayShares struct {
-	mu    sync.Mutex
-	conns map[string]int
-}
-
-// acquire reserves a connection for source, returning false when it already holds its share
-func (s *relayShares) acquire(source string) bool {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if s.conns[source] >= maxRelayConnsPerSource {
-		return false
-	}
-	s.conns[source]++
-	return true
-}
-
-// release frees a connection of source and forgets a source once it holds none, so the map only tracks sandboxes that are connected
-func (s *relayShares) release(source string) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	s.conns[source]--
-	if s.conns[source] <= 0 {
-		delete(s.conns, source)
-	}
-}
-
-// relaySource identifies the sandbox behind a connection by its address, since every sandbox sits alone on a run network of its own
-func relaySource(conn net.Conn) string {
-	addr := conn.RemoteAddr().String()
-	if host, _, err := net.SplitHostPort(addr); err == nil {
-		return host
-	}
-	return addr
 }
 
 // relayConn connects one client to the target and copies both directions until both are done

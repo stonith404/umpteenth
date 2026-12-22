@@ -7,6 +7,7 @@ import (
 	"context"
 	"io"
 	"log/slog"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -404,4 +405,36 @@ func TestMCPCallsConnectTheirServerFirst(t *testing.T) {
 	status, body = h.call(t, http.MethodPost, "/v1/mcp/call", `{"server":"github","tool":"missing","arguments":{}}`)
 	assert.Equal(t, http.StatusNotFound, status)
 	assert.Contains(t, body, "MCP tool missing on server github not found")
+}
+
+func TestOneSourceCannotHoldEveryConnection(t *testing.T) {
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	require.NoError(t, err)
+	server := httptest.NewUnstartedServer(http.NotFoundHandler())
+	server.Listener = New(Dependencies{}).Listener(ln)
+	server.Start()
+	t.Cleanup(server.Close)
+
+	// A sandbox opens as many connections as it may and never finishes a request on them
+	conns := make([]net.Conn, maxConnsPerSource)
+	for i := range conns {
+		conns[i], err = net.Dial("tcp", ln.Addr().String())
+		require.NoError(t, err)
+		t.Cleanup(func() { _ = conns[i].Close() })
+		_, err = conns[i].Write([]byte("GET / HTTP/1.1\r\n"))
+		require.NoError(t, err)
+	}
+
+	// The next one is closed instead of served, until one of the others is gone
+	request := func() error {
+		client := &http.Client{Transport: &http.Transport{DisableKeepAlives: true}, Timeout: 5 * time.Second}
+		resp, err := client.Get(server.URL)
+		if err != nil {
+			return err
+		}
+		return resp.Body.Close()
+	}
+	require.Error(t, request())
+	_ = conns[0].Close()
+	require.Eventually(t, func() bool { return request() == nil }, 5*time.Second, 20*time.Millisecond)
 }
