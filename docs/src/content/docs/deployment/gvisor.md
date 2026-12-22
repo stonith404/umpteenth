@@ -28,6 +28,8 @@ mkdir gvisor && tar -xjf gvisor.tar.bz2 -C gvisor
 sudo cp -r gvisor/runsc gvisor/containerd-shim-runsc-v1 gvisor/gvisor-bin /usr/local/bin/
 ```
 
+Repeat both steps when gVisor publishes a new release, since a crafted image can [escape releases before `20261130.0`](https://xint.io/blog/4-vulnerabilities-that-enabled-a-gvisor-escape).
+
 Register the runtime with Docker and restart the engine.
 The two flags let Umpteenth copy files into running sandboxes and read the files a run writes:
 

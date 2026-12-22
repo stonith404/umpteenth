@@ -6,7 +6,8 @@
 # - A network plugin that enforces NetworkPolicies
 # - Nodes for sandboxes only, with gVisor, no swap, the kubelet's podPidsLimit set, the label umpteenth.dev/sandboxes=true and the taint umpteenth.dev/sandboxes=true:NoSchedule
 # - A firewall that keeps those nodes away from internal services other than the cluster's own, since they pull the images jobs name themselves
-# - A RuntimeClass named gvisor
+# - A RuntimeClass named gvisor, whose runsc is release 20261130.0 or newer, since an image can escape older ones, and runs with directfs turned off, since a way around its part of that fix was reported
+# - containerd 2.2.10, 2.3.7, 2.4.2 or newer, since an image can fill the node's disk through older ones
 # - The Secrets named below, in the release namespace
 
 app:

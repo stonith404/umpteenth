@@ -143,6 +143,9 @@ For stronger isolation, install gVisor or Kata Containers on your nodes and set 
 Use `sandbox.nodeSelector` and `sandbox.tolerations` to keep sandboxes on nodes of their own.
 
 :::caution[gVisor]
+Install gVisor `20261130.0` or newer, since a crafted image can [escape older releases](https://xint.io/blog/4-vulnerabilities-that-enabled-a-gvisor-escape).
+One of those bugs was in directfs, and its finders reported a way around the fix, so set `directfs = "false"` under `[runsc_config]` in the `runsc.toml` that [containerd's runtime options](https://gvisor.dev/docs/user_guide/containerd/configuration/) point at.
+Keep containerd at `2.2.10`, `2.3.7`, `2.4.2` or newer too, since a crafted image can [fill the node's disk](https://nvd.nist.gov/vuln/detail/CVE-2026-154489) through older releases.
 Turn swap off on nodes that run gVisor sandboxes, since Kubernetes caps a gVisor pod's memory but not its swap.
 [Job images](#job-images) build outside gVisor, so leave `sandbox.registry.repository` empty if you don't trust everyone who writes jobs.
 :::
