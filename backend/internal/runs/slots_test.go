@@ -3,8 +3,11 @@
 package runs
 
 import (
+	"bytes"
+	"context"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/italypaleale/francis/host/local"
 	"github.com/stretchr/testify/assert"
@@ -14,6 +17,7 @@ import (
 	"github.com/stonith404/umpteenth/backend/internal/database"
 	"github.com/stonith404/umpteenth/backend/internal/events"
 	"github.com/stonith404/umpteenth/backend/internal/runner"
+	"github.com/stonith404/umpteenth/backend/internal/storage"
 	"github.com/stonith404/umpteenth/backend/internal/testutil"
 )
 
@@ -159,4 +163,33 @@ func TestRunsStopOnceEveryMemberIsDeactivated(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, runner.StatusCancelled, run.Status)
 	require.NoError(t, m.WaitCancel(ctx, running))
+}
+
+func TestRunsStopOnceTheirOwnerIsOutOfStorage(t *testing.T) {
+	m, db, _ := newSlotsFixture(t, 0)
+	ctx := t.Context()
+	m.deps.Storage = storage.NewDatabaseStorage(db)
+	m.deps.RetentionDays = func(context.Context, string) int { return 1 }
+	owner := testutil.SeedUser(t, db)
+	first, second := testutil.SeedWorkspace(t, db), testutil.SeedWorkspace(t, db)
+	testutil.SeedMember(t, db, first, owner, "owner")
+	testutil.SeedMember(t, db, second, owner, "owner")
+	job := testutil.SeedJob(t, db, first, "parallel")
+	run := seedRun(t, db, first, job, 1, runner.StatusSucceeded, nil, new(database.Now()))
+
+	// A finished run counts with its files and its events
+	m.deps.MaxStoragePerOwner = 1 << 20
+	seedEvents(t, db, run, 1, 10)
+	require.NoError(t, m.deps.Storage.Save(ctx, "runs/"+run+"/artifacts/report.csv", bytes.NewReader(make([]byte, 1<<20-20))))
+	require.NoError(t, m.CheckTrigger(ctx, second))
+	m.RunFinished(ctx, runner.Run{ID: run, WorkspaceID: first}, runner.Final{})
+
+	// The limit holds for every workspace of the owner and nobody else's
+	assert.True(t, apperror.IsCode(m.CheckTrigger(ctx, second), apperror.CodeConflict))
+	require.NoError(t, m.CheckTrigger(ctx, testutil.SeedWorkspace(t, db)))
+
+	// Pruning the run makes room again
+	testutil.Exec(t, db, "UPDATE runs SET finished_at = $1 WHERE id = $2", time.Now().AddDate(0, 0, -2).UnixMilli(), run)
+	require.NoError(t, m.prune(ctx))
+	require.NoError(t, m.CheckTrigger(ctx, second))
 }

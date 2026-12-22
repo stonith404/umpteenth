@@ -49,7 +49,7 @@ func newHarness(t *testing.T) *harness {
 	fsStorage, err := storage.NewFilesystemStorage(t.TempDir())
 	require.NoError(t, err)
 	wid := testutil.SeedWorkspace(t, db)
-	m := New(Dependencies{DB: db, Storage: fsStorage, Jobs: jobChecker{db}})
+	m := New(Dependencies{DB: db, Storage: fsStorage, Jobs: jobChecker{db}, CheckStorage: func(context.Context, string) error { return nil }})
 	ctx := principal.WithPrincipal(t.Context(), principal.Principal{UserID: "u1", WorkspaceID: wid})
 	return &harness{m: m, db: db, storage: fsStorage, ctx: ctx, wid: wid}
 }

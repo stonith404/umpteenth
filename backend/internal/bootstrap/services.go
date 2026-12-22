@@ -209,13 +209,12 @@ func initServices(ctx context.Context, cfg *config.Config, db *database.DB, acto
 		return nil, err
 	}
 
-	svc.skills = skills.New(skills.Dependencies{DB: db, Storage: fileStorage, Egress: guard, ImportLimiter: expensiveLimiter})
-
 	svc.runs, err = runs.New(runs.Dependencies{
 		DB: db, Actors: actors, Bus: bus, Storage: fileStorage, Adapter: svc.adapter,
 		MaxConcurrentRuns:     cfg.Runs.MaxConcurrent,
 		MaxConcurrentPerOwner: cfg.Runs.MaxConcurrentPerOwner,
 		MaxQueuedPerOwner:     cfg.Runs.MaxQueuedPerOwner,
+		MaxStoragePerOwner:    int64(cfg.Runs.MaxStorageMBPerOwner) << 20,
 		MaintenanceDisabled:   cfg.App.Env.IsTest(),
 		RetentionDays: func(ctx context.Context, wid string) int {
 			ws, err := svc.settings.Get(ctx, wid)
@@ -228,6 +227,8 @@ func initServices(ctx context.Context, cfg *config.Config, db *database.DB, acto
 	if err != nil {
 		return nil, err
 	}
+
+	svc.skills = skills.New(skills.Dependencies{DB: db, Storage: fileStorage, Egress: guard, ImportLimiter: expensiveLimiter, CheckStorage: svc.runs.CheckStorage})
 
 	svc.jobs, err = jobs.New(jobs.Dependencies{
 		DB: db, Actors: actors, Runs: svc.runs, Playbooks: svc.playbook, Settings: svc.settings, MaxLimits: maxLimits,

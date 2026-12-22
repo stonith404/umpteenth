@@ -68,6 +68,8 @@ type Dependencies struct {
 	MaxConcurrentPerOwner int
 	// MaxQueuedPerOwner is how many runs of one workspace owner may wait at once, and zero means no limit
 	MaxQueuedPerOwner int
+	// MaxStoragePerOwner is how many bytes the runs and skills of one workspace owner may take up before new ones are refused, and zero means no limit
+	MaxStoragePerOwner int64
 	// MaintenanceDisabled skips the reconciler and retention cron jobs, e.g. in test mode
 	MaintenanceDisabled bool
 	// RetentionDays returns the event retention of a workspace, and is required unless maintenance is disabled
@@ -177,7 +179,22 @@ type NewRun struct {
 	Error  string
 }
 
-// CheckTrigger refuses a new run in a workspace whose members are all deactivated, and while as many runs wait as the workspace's owner may have
+// CheckStorage refuses to store more once the runs and skills of the workspace's owner take up all the storage they may have
+func (m *Module) CheckStorage(ctx context.Context, workspaceID string) error {
+	if m.deps.MaxStoragePerOwner == 0 {
+		return nil
+	}
+	used, err := m.queries.SumOwnerStorage(ctx, workspaceID)
+	if err != nil {
+		return fmt.Errorf("failed to add up the used storage: %w", err)
+	}
+	if used >= m.deps.MaxStoragePerOwner {
+		return apperror.Conflict(fmt.Sprintf("The runs and skills of the workspace's owner take up all of their %d MB of storage, delete some of them first", m.deps.MaxStoragePerOwner>>20))
+	}
+	return nil
+}
+
+// CheckTrigger refuses a new run in a workspace whose members are all deactivated or whose owner is out of storage, and while as many runs wait as the owner may have
 func (m *Module) CheckTrigger(ctx context.Context, workspaceID string) error {
 	// Schedules and webhooks carry no user whose sign-in would be refused
 	abandoned, err := m.queries.IsWorkspaceAbandoned(ctx, workspaceID)
@@ -186,6 +203,10 @@ func (m *Module) CheckTrigger(ctx context.Context, workspaceID string) error {
 	}
 	if abandoned > 0 {
 		return apperror.Conflict("Everyone in this workspace has been deactivated")
+	}
+	err = m.CheckStorage(ctx, workspaceID)
+	if err != nil {
+		return err
 	}
 
 	// Every trigger and every finished run goes over the job's waiting runs, so a pile of them would slow down the database for everyone
@@ -296,8 +317,14 @@ func (m *Module) grantSlots(ctx context.Context, workspaceID string) error {
 	return nil
 }
 
-// RunFinished implements runner.Notifier, giving the slot of the finished run to the owner's next waiting run
+// RunFinished implements runner.Notifier, measuring what the run stored and giving its slot to the owner's next waiting run
 func (m *Module) RunFinished(ctx context.Context, run runner.Run, _ runner.Final) {
+	if m.deps.MaxStoragePerOwner > 0 {
+		err := m.measureStorage(ctx, run.ID)
+		if err != nil {
+			slog.WarnContext(ctx, "Failed to measure the storage of a run", slog.String("run", run.ID), slog.Any("error", err))
+		}
+	}
 	if m.deps.MaxConcurrentPerOwner == 0 {
 		return
 	}
@@ -306,6 +333,18 @@ func (m *Module) RunFinished(ctx context.Context, run runner.Run, _ runner.Final
 	if err != nil {
 		slog.WarnContext(ctx, "Failed to start the next waiting run", slog.String("workspace", run.WorkspaceID), slog.Any("error", err))
 	}
+}
+
+func (m *Module) measureStorage(ctx context.Context, runID string) error {
+	files, err := m.deps.Storage.List(ctx, "runs/"+runID)
+	if err != nil {
+		return err
+	}
+	var size int64
+	for _, f := range files {
+		size += f.Size
+	}
+	return m.queries.MeasureRunStorage(ctx, runsdb.MeasureRunStorageParams{ID: runID, FileBytes: size})
 }
 
 // enqueue puts a run on the taskpool; the run ID is the task key, so doing it twice is harmless
@@ -539,6 +578,12 @@ func (m *Module) pruneWorkspace(ctx context.Context, wid string, cutoff time.Tim
 			slog.WarnContext(ctx, "Failed to prune run events", slog.String("run", id), slog.Any("error", err))
 			return
 		}
+	}
+
+	err = m.queries.ClearPrunedStorage(ctx, runsdb.ClearPrunedStorageParams{WorkspaceID: wid, Before: &before})
+	if err != nil {
+		slog.WarnContext(ctx, "Failed to free the storage of pruned runs", slog.String("workspace", wid), slog.Any("error", err))
+		return
 	}
 
 	// The watermark only moves after a complete pass, so a failed night is retried in full

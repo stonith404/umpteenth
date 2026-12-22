@@ -34,6 +34,8 @@ config:
     # Size them so that a few customers at their limit still fit replicaCount × runs.max_concurrent and your sandbox nodes
     max_concurrent_per_owner: 2
     max_queued_per_owner: 100
+    # Files are in Postgres unless your file sets fileStorage.backend to s3, so leave room for this much per customer
+    max_storage_mb_per_owner: 1024
     max_timeout_seconds: 3600
     max_cpus: 2
     max_memory_mb: 4096

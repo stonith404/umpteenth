@@ -120,6 +120,23 @@ WHERE r.status = 'queued'
     SELECT sibling.workspace_id FROM workspace_members o JOIN workspace_members sibling ON sibling.user_id = o.user_id AND sibling.role = 'owner'
     WHERE o.workspace_id = sqlc.arg(workspace_id) AND o.role = 'owner'));
 
+-- name: MeasureRunStorage :exec
+-- unscoped: the run ID comes from the runner that finished it
+UPDATE runs SET stored_bytes = CAST(sqlc.arg(file_bytes) AS BIGINT) + (SELECT COALESCE(SUM(LENGTH(e.payload)), 0) FROM run_events e WHERE e.run_id = runs.id)
+WHERE id = sqlc.arg(id);
+
+-- name: ClearPrunedStorage :exec
+UPDATE runs SET stored_bytes = 0 WHERE workspace_id = sqlc.arg(workspace_id) AND finished_at < sqlc.arg(before) AND stored_bytes > 0;
+
+-- name: SumOwnerStorage :one
+-- Adds up the runs and skills of all workspaces of the workspace's owner, like the slots do
+WITH owned AS (
+  SELECT w.id FROM workspaces w WHERE w.id = sqlc.arg(workspace_id) OR w.id IN (
+    SELECT sibling.workspace_id FROM workspace_members o JOIN workspace_members sibling ON sibling.user_id = o.user_id AND sibling.role = 'owner'
+    WHERE o.workspace_id = sqlc.arg(workspace_id) AND o.role = 'owner'))
+SELECT CAST((SELECT COALESCE(SUM(r.stored_bytes), 0) FROM runs r WHERE r.stored_bytes > 0 AND r.workspace_id IN (SELECT id FROM owned))
+  + (SELECT COALESCE(SUM(s.archive_size), 0) FROM skills s WHERE s.workspace_id IN (SELECT id FROM owned)) AS BIGINT);
+
 -- name: IsWorkspaceAbandoned :one
 -- A workspace nobody has joined yet isn't abandoned
 SELECT CAST(COUNT(*) AS BIGINT) FROM workspaces w WHERE w.id = sqlc.arg(id)

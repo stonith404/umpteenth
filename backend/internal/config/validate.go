@@ -124,7 +124,7 @@ func (c *Config) Validate() error {
 	for _, limit := range []struct {
 		key        string
 		value, min int
-	}{{"runs.max_concurrent_per_owner", c.Runs.MaxConcurrentPerOwner, 1}, {"runs.max_queued_per_owner", c.Runs.MaxQueuedPerOwner, 1}, {"runs.max_timeout_seconds", c.Runs.MaxTimeoutSeconds, 30}, {"runs.max_cpus", c.Runs.MaxCPUs, 1}, {"runs.max_memory_mb", c.Runs.MaxMemoryMB, 64}} {
+	}{{"runs.max_concurrent_per_owner", c.Runs.MaxConcurrentPerOwner, 1}, {"runs.max_queued_per_owner", c.Runs.MaxQueuedPerOwner, 1}, {"runs.max_storage_mb_per_owner", c.Runs.MaxStorageMBPerOwner, 1}, {"runs.max_timeout_seconds", c.Runs.MaxTimeoutSeconds, 30}, {"runs.max_cpus", c.Runs.MaxCPUs, 1}, {"runs.max_memory_mb", c.Runs.MaxMemoryMB, 64}} {
 		if limit.value != 0 && limit.value < limit.min {
 			return fmt.Errorf("%s must be 0 for no limit or at least %d", describe(limit.key), limit.min)
 		}

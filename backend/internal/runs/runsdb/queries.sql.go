@@ -48,6 +48,20 @@ func (q *Queries) ClaimRun(ctx context.Context, arg ClaimRunParams) (int64, erro
 	return result.RowsAffected()
 }
 
+const clearPrunedStorage = `-- name: ClearPrunedStorage :exec
+UPDATE runs SET stored_bytes = 0 WHERE workspace_id = $1 AND finished_at < $2 AND stored_bytes > 0
+`
+
+type ClearPrunedStorageParams struct {
+	WorkspaceID string
+	Before      *int64
+}
+
+func (q *Queries) ClearPrunedStorage(ctx context.Context, arg ClearPrunedStorageParams) error {
+	_, err := q.db.ExecContext(ctx, clearPrunedStorage, arg.WorkspaceID, arg.Before)
+	return err
+}
+
 const countActiveRuns = `-- name: CountActiveRuns :one
 SELECT COUNT(*) FROM runs WHERE workspace_id = $1 AND status IN ('queued', 'provisioning', 'running', 'verifying')
 `
@@ -256,7 +270,7 @@ func (q *Queries) GetPruneWatermark(ctx context.Context, key string) (string, er
 }
 
 const getRun = `-- name: GetRun :one
-SELECT id, workspace_id, job_id, number, status, mode, fell_back, trigger, triggered_by, input, instructions, playbook_version, model_id, image_id, image_ref, host_id, heartbeat_at, broker_token_hash, sandbox_adapter, sandbox_id, sandbox_isolation, queued_at, started_at, finished_at, ms_queue, ms_provision, ms_llm, ms_tools, ms_total, turns, tok_in, tok_out, tok_cache_read, tok_cache_write, cost, summary, outputs, error, cancel_requested, reflection, reflection_requested_at, reflection_error, reflection_summary, reflection_ops, reflection_version, reflection_cost, reflection_tokens, verify_cost, verify_tokens, handed_over, slot_state FROM runs WHERE workspace_id = $1 AND id = $2
+SELECT id, workspace_id, job_id, number, status, mode, fell_back, trigger, triggered_by, input, instructions, playbook_version, model_id, image_id, image_ref, host_id, heartbeat_at, broker_token_hash, sandbox_adapter, sandbox_id, sandbox_isolation, queued_at, started_at, finished_at, ms_queue, ms_provision, ms_llm, ms_tools, ms_total, turns, tok_in, tok_out, tok_cache_read, tok_cache_write, cost, summary, outputs, error, cancel_requested, reflection, reflection_requested_at, reflection_error, reflection_summary, reflection_ops, reflection_version, reflection_cost, reflection_tokens, verify_cost, verify_tokens, handed_over, slot_state, stored_bytes FROM runs WHERE workspace_id = $1 AND id = $2
 `
 
 type GetRunParams struct {
@@ -319,6 +333,7 @@ func (q *Queries) GetRun(ctx context.Context, arg GetRunParams) (Run, error) {
 		&i.VerifyTokens,
 		&i.HandedOver,
 		&i.SlotState,
+		&i.StoredBytes,
 	)
 	return i, err
 }
@@ -336,7 +351,7 @@ func (q *Queries) GetRunByBrokerToken(ctx context.Context, brokerTokenHash *stri
 }
 
 const getRunUnscoped = `-- name: GetRunUnscoped :one
-SELECT id, workspace_id, job_id, number, status, mode, fell_back, trigger, triggered_by, input, instructions, playbook_version, model_id, image_id, image_ref, host_id, heartbeat_at, broker_token_hash, sandbox_adapter, sandbox_id, sandbox_isolation, queued_at, started_at, finished_at, ms_queue, ms_provision, ms_llm, ms_tools, ms_total, turns, tok_in, tok_out, tok_cache_read, tok_cache_write, cost, summary, outputs, error, cancel_requested, reflection, reflection_requested_at, reflection_error, reflection_summary, reflection_ops, reflection_version, reflection_cost, reflection_tokens, verify_cost, verify_tokens, handed_over, slot_state FROM runs WHERE id = $1
+SELECT id, workspace_id, job_id, number, status, mode, fell_back, trigger, triggered_by, input, instructions, playbook_version, model_id, image_id, image_ref, host_id, heartbeat_at, broker_token_hash, sandbox_adapter, sandbox_id, sandbox_isolation, queued_at, started_at, finished_at, ms_queue, ms_provision, ms_llm, ms_tools, ms_total, turns, tok_in, tok_out, tok_cache_read, tok_cache_write, cost, summary, outputs, error, cancel_requested, reflection, reflection_requested_at, reflection_error, reflection_summary, reflection_ops, reflection_version, reflection_cost, reflection_tokens, verify_cost, verify_tokens, handed_over, slot_state, stored_bytes FROM runs WHERE id = $1
 `
 
 // unscoped: used by the runs taskpool, which is keyed by the globally unique run ID
@@ -395,6 +410,7 @@ func (q *Queries) GetRunUnscoped(ctx context.Context, id string) (Run, error) {
 		&i.VerifyTokens,
 		&i.HandedOver,
 		&i.SlotState,
+		&i.StoredBytes,
 	)
 	return i, err
 }
@@ -730,6 +746,22 @@ func (q *Queries) LockOwnerSlots(ctx context.Context, workspaceID string) error 
 	return err
 }
 
+const measureRunStorage = `-- name: MeasureRunStorage :exec
+UPDATE runs SET stored_bytes = CAST($1 AS BIGINT) + (SELECT COALESCE(SUM(LENGTH(e.payload)), 0) FROM run_events e WHERE e.run_id = runs.id)
+WHERE id = $2
+`
+
+type MeasureRunStorageParams struct {
+	FileBytes int64
+	ID        string
+}
+
+// unscoped: the run ID comes from the runner that finished it
+func (q *Queries) MeasureRunStorage(ctx context.Context, arg MeasureRunStorageParams) error {
+	_, err := q.db.ExecContext(ctx, measureRunStorage, arg.FileBytes, arg.ID)
+	return err
+}
+
 const requestCancel = `-- name: RequestCancel :execrows
 UPDATE runs SET cancel_requested = TRUE WHERE workspace_id = $1 AND id = $2 AND status IN ('queued', 'provisioning', 'running', 'verifying')
 `
@@ -872,6 +904,23 @@ type SumCostSinceParams struct {
 
 func (q *Queries) SumCostSince(ctx context.Context, arg SumCostSinceParams) (int64, error) {
 	row := q.db.QueryRowContext(ctx, sumCostSince, arg.WorkspaceID, arg.Since)
+	var column_1 int64
+	err := row.Scan(&column_1)
+	return column_1, err
+}
+
+const sumOwnerStorage = `-- name: SumOwnerStorage :one
+WITH owned AS (
+  SELECT w.id FROM workspaces w WHERE w.id = $1 OR w.id IN (
+    SELECT sibling.workspace_id FROM workspace_members o JOIN workspace_members sibling ON sibling.user_id = o.user_id AND sibling.role = 'owner'
+    WHERE o.workspace_id = $1 AND o.role = 'owner'))
+SELECT CAST((SELECT COALESCE(SUM(r.stored_bytes), 0) FROM runs r WHERE r.stored_bytes > 0 AND r.workspace_id IN (SELECT id FROM owned))
+  + (SELECT COALESCE(SUM(s.archive_size), 0) FROM skills s WHERE s.workspace_id IN (SELECT id FROM owned)) AS BIGINT)
+`
+
+// Adds up the runs and skills of all workspaces of the workspace's owner, like the slots do
+func (q *Queries) SumOwnerStorage(ctx context.Context, workspaceID string) (int64, error) {
+	row := q.db.QueryRowContext(ctx, sumOwnerStorage, workspaceID)
 	var column_1 int64
 	err := row.Scan(&column_1)
 	return column_1, err

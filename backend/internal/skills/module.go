@@ -50,8 +50,10 @@ type Dependencies struct {
 	Jobs    JobChecker
 	// Egress guards the downloads of skills imported from a link
 	Egress *egress.Guard
-	// ImportLimiter bounds the downloads per person and workspace, since a link can point at a large repository; nil admits every import
+	// ImportLimiter bounds the downloads per person, since a link can point at a large repository; nil admits every import
 	ImportLimiter RateLimiter
+	// CheckStorage refuses to store more in a workspace whose owner is out of storage
+	CheckStorage func(ctx context.Context, workspaceID string) error
 }
 
 type Module struct {
@@ -325,7 +327,7 @@ func (m *Module) add(ctx context.Context, wid string, a *Archive, source *string
 	// The blob is stored first, so a row never points at a blob that isn't there
 	id := database.NewID()
 	hash := a.Hash()
-	archiveSize, err := m.saveBlob(ctx, id, hash, a)
+	archiveSize, err := m.saveBlob(ctx, wid, id, hash, a)
 	if err != nil {
 		return nil, err
 	}
@@ -344,7 +346,11 @@ func (m *Module) add(ctx context.Context, wid string, a *Archive, source *string
 }
 
 // saveBlob stores a skill version as a normalized zip and returns its size
-func (m *Module) saveBlob(ctx context.Context, skillID, hash string, a *Archive) (int64, error) {
+func (m *Module) saveBlob(ctx context.Context, wid, skillID, hash string, a *Archive) (int64, error) {
+	err := m.deps.CheckStorage(ctx, wid)
+	if err != nil {
+		return 0, err
+	}
 	zipped, err := a.Zip()
 	if err != nil {
 		return 0, fmt.Errorf("failed to zip skill: %w", err)
@@ -456,7 +462,7 @@ func (m *Module) update(ctx context.Context, wid string, before skillsdb.Skill, 
 	}
 
 	// The new version is stored before the row points at it, and the old one is only deleted once nothing refers to it
-	archiveSize, err := m.saveBlob(ctx, before.ID, hash, a)
+	archiveSize, err := m.saveBlob(ctx, wid, before.ID, hash, a)
 	if err != nil {
 		return nil, err
 	}
