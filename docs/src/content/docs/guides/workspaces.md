@@ -84,6 +84,7 @@ You make someone an instance admin in the options of the provider they sign in w
 
 **Admin → Users** lists every user with how they sign in, their workspace count and their last sign-in, and **Add user** creates a [passkey account](../../deployment/sign-in/#add-people).
 **Deactivate** in a user's **⋯** menu signs them out everywhere, stops their API tokens and refuses their sign-ins with "Your account has been deactivated, ask an admin to reactivate it".
+Jobs of a workspace go on for its other members, but once all of them are deactivated, no schedule or webhook starts a run there and Umpteenth cancels the runs in progress within a minute.
 Their memberships stay, so **Reactivate** in the same menu restores their access.
 Reactivation restores neither old sessions nor revoked invites.
 

@@ -131,3 +131,32 @@ func TestRunsBeyondTheOwnersQueueAreRefused(t *testing.T) {
 	assert.True(t, apperror.IsCode(m.CheckTrigger(t.Context(), first), apperror.CodeRateLimited))
 	require.NoError(t, m.CheckTrigger(t.Context(), foreign))
 }
+
+func TestRunsStopOnceEveryMemberIsDeactivated(t *testing.T) {
+	m, db, _ := newSlotsFixture(t, 0)
+	ctx := t.Context()
+	owner, member := testutil.SeedUser(t, db), testutil.SeedUser(t, db)
+	wid := testutil.SeedWorkspace(t, db)
+	testutil.SeedMember(t, db, wid, owner, "owner")
+	testutil.SeedMember(t, db, wid, member, "member")
+	job := testutil.SeedJob(t, db, wid, "parallel")
+	queued := seedRun(t, db, wid, job, 1, runner.StatusQueued, nil, nil)
+	running := seedRun(t, db, wid, job, 2, runner.StatusRunning, new(database.Now()), nil)
+
+	// A team's jobs outlive the account of the person who set up the workspace
+	testutil.Exec(t, db, "UPDATE users SET disabled_at = 1 WHERE id = $1", owner)
+	require.NoError(t, m.CheckTrigger(ctx, wid))
+	require.NoError(t, m.reconcile(ctx))
+	run, err := m.queries.GetRunUnscoped(ctx, queued)
+	require.NoError(t, err)
+	assert.Equal(t, runner.StatusQueued, run.Status)
+
+	// Without anyone left, nothing new starts, and what is waiting or running is cancelled
+	testutil.Exec(t, db, "UPDATE users SET disabled_at = 1 WHERE id = $1", member)
+	assert.True(t, apperror.IsCode(m.CheckTrigger(ctx, wid), apperror.CodeConflict))
+	require.NoError(t, m.reconcile(ctx))
+	run, err = m.queries.GetRunUnscoped(ctx, queued)
+	require.NoError(t, err)
+	assert.Equal(t, runner.StatusCancelled, run.Status)
+	require.NoError(t, m.WaitCancel(ctx, running))
+}

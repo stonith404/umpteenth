@@ -175,9 +175,18 @@ type NewRun struct {
 	Error  string
 }
 
-// CheckTrigger refuses a new run while as many runs wait as the workspace's owner may have
-// Every trigger and every finished run goes over the job's waiting runs, so a pile of them would slow down the database for everyone
+// CheckTrigger refuses a new run in a workspace whose members are all deactivated, and while as many runs wait as the workspace's owner may have
 func (m *Module) CheckTrigger(ctx context.Context, workspaceID string) error {
+	// Schedules and webhooks carry no user whose sign-in would be refused
+	abandoned, err := m.queries.IsWorkspaceAbandoned(ctx, workspaceID)
+	if err != nil {
+		return fmt.Errorf("failed to check the workspace's members: %w", err)
+	}
+	if abandoned > 0 {
+		return apperror.Conflict("Everyone in this workspace has been deactivated")
+	}
+
+	// Every trigger and every finished run goes over the job's waiting runs, so a pile of them would slow down the database for everyone
 	if m.deps.MaxQueuedPerOwner == 0 {
 		return nil
 	}
@@ -405,6 +414,19 @@ func (m *Module) reconcile(ctx context.Context) error {
 			m.notifier.RunFinished(ctx, run, final)
 		}
 		m.announceEnd(ctx, run, final)
+	}
+
+	// Deactivating the last active member of a workspace stops what still runs there
+	abandoned, err := m.queries.ListAbandonedRuns(ctx)
+	if err != nil {
+		return fmt.Errorf("failed to list runs of deactivated users: %w", err)
+	}
+	for _, r := range abandoned {
+		err = m.Cancel(ctx, r.WorkspaceID, r.ID)
+		// A run that ended in the meantime has nothing left to cancel
+		if err != nil && !apperror.IsCode(err, apperror.CodeConflict) {
+			slog.ErrorContext(ctx, "Failed to cancel a run of deactivated users", slog.String("run", r.ID), slog.Any("error", err))
+		}
 	}
 
 	// A crash or a changed limit can leave runs waiting although their owner has a slot free

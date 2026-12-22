@@ -129,7 +129,7 @@
 		openConfirmDialog({
 			title: `Deactivate ${displayName(u)}`,
 			message:
-				'They are signed out everywhere, can no longer sign in, and their API tokens stop working. Their memberships are kept for when you reactivate them.',
+				'They are signed out everywhere, can no longer sign in, and their API tokens stop working. Jobs of workspaces without another active member stop too. Their memberships are kept for when you reactivate them.',
 			confirm: {
 				label: 'Deactivate',
 				destructive: true,

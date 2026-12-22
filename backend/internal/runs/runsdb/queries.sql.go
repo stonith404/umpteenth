@@ -436,6 +436,56 @@ func (q *Queries) HeartbeatRun(ctx context.Context, arg HeartbeatRunParams) (boo
 	return cancel_requested, err
 }
 
+const isWorkspaceAbandoned = `-- name: IsWorkspaceAbandoned :one
+SELECT CAST(COUNT(*) AS BIGINT) FROM workspaces w WHERE w.id = $1
+  AND EXISTS (SELECT 1 FROM workspace_members m WHERE m.workspace_id = w.id)
+  AND NOT EXISTS (SELECT 1 FROM workspace_members m JOIN users u ON u.id = m.user_id WHERE m.workspace_id = w.id AND u.disabled_at IS NULL)
+`
+
+// A workspace nobody has joined yet isn't abandoned
+func (q *Queries) IsWorkspaceAbandoned(ctx context.Context, id string) (int64, error) {
+	row := q.db.QueryRowContext(ctx, isWorkspaceAbandoned, id)
+	var column_1 int64
+	err := row.Scan(&column_1)
+	return column_1, err
+}
+
+const listAbandonedRuns = `-- name: ListAbandonedRuns :many
+SELECT r.id, r.workspace_id FROM runs r
+WHERE r.status IN ('queued', 'provisioning', 'running', 'verifying')
+  AND EXISTS (SELECT 1 FROM workspace_members m WHERE m.workspace_id = r.workspace_id)
+  AND NOT EXISTS (SELECT 1 FROM workspace_members m JOIN users u ON u.id = m.user_id WHERE m.workspace_id = r.workspace_id AND u.disabled_at IS NULL)
+`
+
+type ListAbandonedRunsRow struct {
+	ID          string
+	WorkspaceID string
+}
+
+// unscoped: the reconciler looks across workspaces for runs that nobody is left to look after
+func (q *Queries) ListAbandonedRuns(ctx context.Context) ([]ListAbandonedRunsRow, error) {
+	rows, err := q.db.QueryContext(ctx, listAbandonedRuns)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListAbandonedRunsRow{}
+	for rows.Next() {
+		var i ListAbandonedRunsRow
+		if err := rows.Scan(&i.ID, &i.WorkspaceID); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listFinishedRunIDsBefore = `-- name: ListFinishedRunIDsBefore :many
 SELECT id FROM runs WHERE workspace_id = $1 AND finished_at < $2 AND finished_at >= $3
 `

@@ -120,6 +120,19 @@ WHERE r.status = 'queued'
     SELECT sibling.workspace_id FROM workspace_members o JOIN workspace_members sibling ON sibling.user_id = o.user_id AND sibling.role = 'owner'
     WHERE o.workspace_id = sqlc.arg(workspace_id) AND o.role = 'owner'));
 
+-- name: IsWorkspaceAbandoned :one
+-- A workspace nobody has joined yet isn't abandoned
+SELECT CAST(COUNT(*) AS BIGINT) FROM workspaces w WHERE w.id = sqlc.arg(id)
+  AND EXISTS (SELECT 1 FROM workspace_members m WHERE m.workspace_id = w.id)
+  AND NOT EXISTS (SELECT 1 FROM workspace_members m JOIN users u ON u.id = m.user_id WHERE m.workspace_id = w.id AND u.disabled_at IS NULL);
+
+-- name: ListAbandonedRuns :many
+-- unscoped: the reconciler looks across workspaces for runs that nobody is left to look after
+SELECT r.id, r.workspace_id FROM runs r
+WHERE r.status IN ('queued', 'provisioning', 'running', 'verifying')
+  AND EXISTS (SELECT 1 FROM workspace_members m WHERE m.workspace_id = r.workspace_id)
+  AND NOT EXISTS (SELECT 1 FROM workspace_members m JOIN users u ON u.id = m.user_id WHERE m.workspace_id = r.workspace_id AND u.disabled_at IS NULL);
+
 -- name: LockOwnerSlots :exec
 -- Writing one row that all workspaces of an owner agree on makes replicas take turns, so together they never grant more slots than the owner has
 UPDATE workspaces SET name = name WHERE id = (
