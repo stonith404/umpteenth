@@ -109,8 +109,16 @@ DELETE FROM runs WHERE workspace_id = sqlc.arg(workspace_id) AND id = sqlc.arg(i
 
 -- name: RequestSlot :one
 -- unscoped: the run ID comes from the job actor
--- A run that already waits for a slot or holds one keeps its place, so submitting it twice is harmless
-UPDATE runs SET slot_state = CASE WHEN slot_state = '' THEN 'waiting' ELSE slot_state END WHERE id = sqlc.arg(id) RETURNING workspace_id;
+-- Returns no row for a run that already waits for a slot or holds one, so submitting it again costs nothing
+UPDATE runs SET slot_state = 'waiting' WHERE id = sqlc.arg(id) AND slot_state = '' RETURNING workspace_id;
+
+-- name: CountOwnerQueuedRuns :one
+-- Counts over all workspaces of the workspace's owner, like the slots do
+SELECT COUNT(*) FROM runs r
+WHERE r.status = 'queued'
+  AND (r.workspace_id = sqlc.arg(workspace_id) OR r.workspace_id IN (
+    SELECT sibling.workspace_id FROM workspace_members o JOIN workspace_members sibling ON sibling.user_id = o.user_id AND sibling.role = 'owner'
+    WHERE o.workspace_id = sqlc.arg(workspace_id) AND o.role = 'owner'));
 
 -- name: LockOwnerSlots :exec
 -- Writing one row that all workspaces of an owner agree on makes replicas take turns, so together they never grant more slots than the owner has

@@ -30,6 +30,11 @@ func (m *Module) Trigger(ctx context.Context, workspaceID, jobID string, req run
 	if err != nil {
 		return runs.TriggerResult{}, err
 	}
+	// Checked before the job's actor is called, since an actor on another replica can't tell the caller why it refused
+	err = m.deps.Runs.CheckTrigger(ctx, workspaceID)
+	if err != nil {
+		return runs.TriggerResult{}, err
+	}
 	var res runs.TriggerResult
 	err = m.invoke(ctx, jobID, methodTrigger, req, &res)
 	return res, err

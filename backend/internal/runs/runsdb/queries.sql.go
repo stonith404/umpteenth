@@ -59,6 +59,22 @@ func (q *Queries) CountActiveRuns(ctx context.Context, workspaceID string) (int6
 	return count, err
 }
 
+const countOwnerQueuedRuns = `-- name: CountOwnerQueuedRuns :one
+SELECT COUNT(*) FROM runs r
+WHERE r.status = 'queued'
+  AND (r.workspace_id = $1 OR r.workspace_id IN (
+    SELECT sibling.workspace_id FROM workspace_members o JOIN workspace_members sibling ON sibling.user_id = o.user_id AND sibling.role = 'owner'
+    WHERE o.workspace_id = $1 AND o.role = 'owner'))
+`
+
+// Counts over all workspaces of the workspace's owner, like the slots do
+func (q *Queries) CountOwnerQueuedRuns(ctx context.Context, workspaceID string) (int64, error) {
+	row := q.db.QueryRowContext(ctx, countOwnerQueuedRuns, workspaceID)
+	var count int64
+	err := row.Scan(&count)
+	return count, err
+}
+
 const countOwnerSlots = `-- name: CountOwnerSlots :one
 SELECT COUNT(*) FROM runs r
 WHERE (r.status IN ('provisioning', 'running', 'verifying') OR (r.status = 'queued' AND r.slot_state = 'granted'))
@@ -682,11 +698,11 @@ func (q *Queries) RequestCancel(ctx context.Context, arg RequestCancelParams) (i
 }
 
 const requestSlot = `-- name: RequestSlot :one
-UPDATE runs SET slot_state = CASE WHEN slot_state = '' THEN 'waiting' ELSE slot_state END WHERE id = $1 RETURNING workspace_id
+UPDATE runs SET slot_state = 'waiting' WHERE id = $1 AND slot_state = '' RETURNING workspace_id
 `
 
 // unscoped: the run ID comes from the job actor
-// A run that already waits for a slot or holds one keeps its place, so submitting it twice is harmless
+// Returns no row for a run that already waits for a slot or holds one, so submitting it again costs nothing
 func (q *Queries) RequestSlot(ctx context.Context, id string) (string, error) {
 	row := q.db.QueryRowContext(ctx, requestSlot, id)
 	var workspace_id string

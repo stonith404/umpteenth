@@ -215,6 +215,7 @@ func initServices(ctx context.Context, cfg *config.Config, db *database.DB, acto
 		DB: db, Actors: actors, Bus: bus, Storage: fileStorage, Adapter: svc.adapter,
 		MaxConcurrentRuns:     cfg.Runs.MaxConcurrent,
 		MaxConcurrentPerOwner: cfg.Runs.MaxConcurrentPerOwner,
+		MaxQueuedPerOwner:     cfg.Runs.MaxQueuedPerOwner,
 		MaintenanceDisabled:   cfg.App.Env.IsTest(),
 		RetentionDays: func(ctx context.Context, wid string) int {
 			ws, err := svc.settings.Get(ctx, wid)

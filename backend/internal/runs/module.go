@@ -65,6 +65,8 @@ type Dependencies struct {
 	MaxConcurrentRuns int
 	// MaxConcurrentPerOwner is how many runs of one workspace owner execute at once across all replicas, and zero means no limit
 	MaxConcurrentPerOwner int
+	// MaxQueuedPerOwner is how many runs of one workspace owner may wait at once, and zero means no limit
+	MaxQueuedPerOwner int
 	// MaintenanceDisabled skips the reconciler and retention cron jobs, e.g. in test mode
 	MaintenanceDisabled bool
 	// RetentionDays returns the event retention of a workspace, and is required unless maintenance is disabled
@@ -173,6 +175,22 @@ type NewRun struct {
 	Error  string
 }
 
+// CheckTrigger refuses a new run while as many runs wait as the workspace's owner may have
+// Every trigger and every finished run goes over the job's waiting runs, so a pile of them would slow down the database for everyone
+func (m *Module) CheckTrigger(ctx context.Context, workspaceID string) error {
+	if m.deps.MaxQueuedPerOwner == 0 {
+		return nil
+	}
+	queued, err := m.queries.CountOwnerQueuedRuns(ctx, workspaceID)
+	if err != nil {
+		return fmt.Errorf("failed to count the waiting runs: %w", err)
+	}
+	if queued >= int64(m.deps.MaxQueuedPerOwner) {
+		return apperror.New(apperror.CodeRateLimited, http.StatusTooManyRequests, "Too many runs are waiting already, try again once some of them have started")
+	}
+	return nil
+}
+
 // Create inserts a run row without submitting it
 func (m *Module) Create(ctx context.Context, n NewRun) (string, error) {
 	id := database.NewID()
@@ -211,13 +229,16 @@ func (m *Module) Create(ctx context.Context, n NewRun) (string, error) {
 	return id, nil
 }
 
-// Submit starts a queued run as soon as its workspace's owner has a free slot; submitting twice is harmless
+// Submit starts a queued run as soon as its workspace's owner has a free slot
+// Submitting twice is harmless, and the reconciler starts a run whose slot or place in the taskpool got lost after the first time
 func (m *Module) Submit(ctx context.Context, runID string) error {
 	if m.deps.MaxConcurrentPerOwner == 0 {
 		return m.enqueue(ctx, runID)
 	}
 	workspaceID, err := m.queries.RequestSlot(ctx, runID)
-	if err != nil {
+	if database.IsNotFound(err) {
+		return nil
+	} else if err != nil {
 		return fmt.Errorf("failed to request a run slot: %w", err)
 	}
 	return m.grantSlots(ctx, workspaceID)

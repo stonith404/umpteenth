@@ -23,6 +23,8 @@ import (
 
 // RunQueue creates and submits runs, implemented by the runs module
 type RunQueue interface {
+	// CheckTrigger refuses a new run the workspace may not have right now
+	CheckTrigger(ctx context.Context, workspaceID string) error
 	Create(ctx context.Context, n runs.NewRun) (string, error)
 	Submit(ctx context.Context, runID string) error
 	Cancel(ctx context.Context, workspaceID, runID string) error

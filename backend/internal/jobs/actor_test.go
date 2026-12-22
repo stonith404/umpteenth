@@ -38,7 +38,11 @@ type fakeQueue struct {
 	calls int
 	// failNext makes that many Submit calls fail, like a task pool that is briefly unreachable
 	failNext int
+	// refuse is the error every trigger gets, like while too many runs wait
+	refuse error
 }
+
+func (q *fakeQueue) CheckTrigger(context.Context, string) error { return q.refuse }
 
 func (q *fakeQueue) Create(ctx context.Context, n runs.NewRun) (string, error) {
 	id := database.NewID()
@@ -571,4 +575,23 @@ func TestNextRunRespectsTimezone(t *testing.T) {
 	require.Error(t, err)
 	_, err = nextRun("* * * * *", "Mars/Olympus", after)
 	require.Error(t, err)
+}
+
+func TestARefusedTriggerCreatesNoRunAndKeepsTheSchedule(t *testing.T) {
+	m, queue, db := newTestModule(t)
+	ctx := t.Context()
+	wid := testutil.SeedWorkspace(t, db)
+	jobID := testutil.SeedJob(t, db, wid, ConcurrencyParallel)
+	testutil.Exec(t, db, "UPDATE jobs SET cron = '0 9 * * *', timezone = 'UTC' WHERE id = $1", jobID)
+	queue.refuse = apperror.RateLimited(time.Second)
+
+	_, err := m.Trigger(ctx, wid, jobID, runs.TriggerRequest{Trigger: runs.TriggerAPI})
+	require.True(t, apperror.IsCode(err, apperror.CodeRateLimited))
+	require.NoError(t, m.invoke(ctx, jobID, methodFireSchedule, nil, nil))
+
+	var created, scheduled int
+	require.NoError(t, db.QueryRowContext(ctx, "SELECT COUNT(*) FROM runs WHERE job_id = $1", jobID).Scan(&created))
+	require.NoError(t, db.QueryRowContext(ctx, "SELECT COUNT(*) FROM jobs WHERE id = $1 AND next_run_at IS NOT NULL", jobID).Scan(&scheduled))
+	require.Zero(t, created)
+	require.Equal(t, 1, scheduled)
 }

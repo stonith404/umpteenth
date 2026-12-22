@@ -33,6 +33,7 @@ config:
     # Without these limits, a single customer could take every run slot, or ask for sandboxes no node can hold
     # Size them so that a few customers at their limit still fit replicaCount × runs.max_concurrent and your sandbox nodes
     max_concurrent_per_owner: 2
+    max_queued_per_owner: 100
     max_timeout_seconds: 3600
     max_cpus: 2
     max_memory_mb: 4096

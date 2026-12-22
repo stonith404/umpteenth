@@ -207,6 +207,14 @@ func (a *jobActor) trigger(ctx context.Context, req runs.TriggerRequest) (runs.T
 		return runs.TriggerResult{}, apperror.Conflict("The job is paused")
 	}
 
+	// The other triggers were checked before they reached the actor
+	if req.Trigger == runs.TriggerSchedule {
+		err = a.m.deps.Runs.CheckTrigger(ctx, job.WorkspaceID)
+		if err != nil {
+			return runs.TriggerResult{}, err
+		}
+	}
+
 	// Repair a stuck slot first, so the decision below sees what is really running
 	err = a.resume(ctx, job, &state, waiting)
 	if err != nil {

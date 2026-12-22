@@ -262,6 +262,8 @@ type Runs struct {
 	MaxConcurrent int `yaml:"max_concurrent" default:"3"`
 	// MaxConcurrentPerOwner is how many runs execute at once over all workspaces one person owns, counted across replicas; 0 means no limit
 	MaxConcurrentPerOwner int `yaml:"max_concurrent_per_owner"`
+	// MaxQueuedPerOwner is how many runs may wait at once over all workspaces one person owns, beyond which triggers are refused; 0 means no limit
+	MaxQueuedPerOwner int `yaml:"max_queued_per_owner"`
 	// MaxTimeoutSeconds, MaxCPUs and MaxMemoryMB cap what jobs and workspace defaults may ask for; 0 leaves only the bounds of the forms
 	MaxTimeoutSeconds int `yaml:"max_timeout_seconds"`
 	MaxCPUs           int `yaml:"max_cpus"`

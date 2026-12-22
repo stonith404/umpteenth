@@ -10,6 +10,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/stonith404/umpteenth/backend/internal/apperror"
 	"github.com/stonith404/umpteenth/backend/internal/database"
 	"github.com/stonith404/umpteenth/backend/internal/events"
 	"github.com/stonith404/umpteenth/backend/internal/runner"
@@ -96,4 +97,37 @@ func TestRunsSubmittedAtOnceNeverExceedTheOwnersSlots(t *testing.T) {
 		}
 	}
 	assert.Equal(t, 2, granted)
+}
+
+func TestSubmittingAWaitingRunAgainGrantsNothing(t *testing.T) {
+	m, db, slot := newSlotsFixture(t, 1)
+	wid := testutil.SeedWorkspace(t, db)
+	job := testutil.SeedJob(t, db, wid, "parallel")
+	first := seedRun(t, db, wid, job, 1, runner.StatusQueued, nil, nil)
+	second := seedRun(t, db, wid, job, 2, runner.StatusQueued, nil, nil)
+	require.NoError(t, m.Submit(t.Context(), first))
+	require.NoError(t, m.Submit(t.Context(), second))
+
+	// A job resubmits all its waiting runs on every turn, so only the first submission may go through the owner's slots
+	m.deps.MaxConcurrentPerOwner = 2
+	require.NoError(t, m.Submit(t.Context(), second))
+	assert.Equal(t, "waiting", slot(second))
+	require.NoError(t, m.reconcile(t.Context()))
+	assert.Equal(t, "granted", slot(second))
+}
+
+func TestRunsBeyondTheOwnersQueueAreRefused(t *testing.T) {
+	m, db, _ := newSlotsFixture(t, 1)
+	m.deps.MaxQueuedPerOwner = 2
+	owner := testutil.SeedUser(t, db)
+	first, second, foreign := testutil.SeedWorkspace(t, db), testutil.SeedWorkspace(t, db), testutil.SeedWorkspace(t, db)
+	testutil.SeedMember(t, db, first, owner, "owner")
+	testutil.SeedMember(t, db, second, owner, "owner")
+	seedRun(t, db, first, testutil.SeedJob(t, db, first, "parallel"), 1, runner.StatusQueued, nil, nil)
+	require.NoError(t, m.CheckTrigger(t.Context(), first))
+
+	// The limit counts over all workspaces of the owner, and other owners keep their own queue
+	seedRun(t, db, second, testutil.SeedJob(t, db, second, "parallel"), 1, runner.StatusQueued, nil, nil)
+	assert.True(t, apperror.IsCode(m.CheckTrigger(t.Context(), first), apperror.CodeRateLimited))
+	require.NoError(t, m.CheckTrigger(t.Context(), foreign))
 }
