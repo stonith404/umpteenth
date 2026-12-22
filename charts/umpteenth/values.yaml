@@ -117,7 +117,7 @@ sandbox:
   # Rootless BuildKit needs unconfined seccomp and AppArmor profiles, which the Pod Security level baseline forbids
   buildkit:
     enabled: true
-    image: moby/buildkit:v0.33.0-rootless
+    image: moby/buildkit:v0.33.1-rootless
     # Keeps the cache across restarts; an emptyDir loses it
     persistence:
       enabled: false

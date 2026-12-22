@@ -158,7 +158,7 @@ func (env *testEnv) newTestAdapter(t *testing.T) sandbox.Adapter {
 		Namespace:            env.namespace,
 		DefaultImage:         sandboxtest.DefaultImage,
 		BootstrapImage:       os.Getenv("SANDBOXTEST_BOOTSTRAP_IMAGE"),
-		BuildImage:           "moby/buildkit:v0.33.0-rootless",
+		BuildImage:           "moby/buildkit:v0.33.1-rootless",
 		RuntimeClass:         os.Getenv("SANDBOXTEST_RUNTIME_CLASS"),
 		Registry:             os.Getenv("SANDBOXTEST_REGISTRY"),
 		InsecureRegistry:     insecure,

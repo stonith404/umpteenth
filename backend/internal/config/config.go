@@ -238,7 +238,7 @@ type Kubernetes struct {
 	// BootstrapImage hands every sandbox the ump CLI from an init container, the Umpteenth image of this version when empty
 	BootstrapImage string `yaml:"bootstrap_image"`
 	// BuildImage runs job image builds
-	BuildImage string `yaml:"build_image" default:"moby/buildkit:v0.33.0-rootless"`
+	BuildImage string `yaml:"build_image" default:"moby/buildkit:v0.33.1-rootless"`
 	// BuildkitAddress is a BuildKit daemon that keeps the build cache, e.g. tcp://umpteenth-buildkit:1234; without it every build starts from an empty cache
 	BuildkitAddress string `yaml:"buildkit_address"`
 	// RuntimeClass is the RuntimeClass of sandbox pods, e.g. gvisor or kata
