@@ -1,0 +1,1 @@
+# Takes the place of the root .dockerignore for this image, whose allow-list would hide the Helm chart, the example config and the git history from the scanner
