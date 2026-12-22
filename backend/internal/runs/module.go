@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"log/slog"
+	"math"
 	"net/http"
 	"strconv"
 	"time"
@@ -62,6 +63,8 @@ type Dependencies struct {
 	Storage           storage.FileStorage
 	Adapter           sandbox.Adapter
 	MaxConcurrentRuns int
+	// MaxConcurrentPerOwner is how many runs of one workspace owner execute at once across all replicas, and zero means no limit
+	MaxConcurrentPerOwner int
 	// MaintenanceDisabled skips the reconciler and retention cron jobs, e.g. in test mode
 	MaintenanceDisabled bool
 	// RetentionDays returns the event retention of a workspace, and is required unless maintenance is disabled
@@ -208,8 +211,73 @@ func (m *Module) Create(ctx context.Context, n NewRun) (string, error) {
 	return id, nil
 }
 
-// Submit enqueues a queued run on the taskpool; the run ID is the task key, so submitting twice is harmless
+// Submit starts a queued run as soon as its workspace's owner has a free slot; submitting twice is harmless
 func (m *Module) Submit(ctx context.Context, runID string) error {
+	if m.deps.MaxConcurrentPerOwner == 0 {
+		return m.enqueue(ctx, runID)
+	}
+	workspaceID, err := m.queries.RequestSlot(ctx, runID)
+	if err != nil {
+		return fmt.Errorf("failed to request a run slot: %w", err)
+	}
+	return m.grantSlots(ctx, workspaceID)
+}
+
+// grantSlots hands the longest waiting runs of the workspace's owner to the taskpool, as many as the owner has slots free
+// Waiting runs stay out of the taskpool, where a pile of them would hold up everyone else's
+func (m *Module) grantSlots(ctx context.Context, workspaceID string) error {
+	var granted []string
+	err := m.deps.DB.InTx(ctx, func(tx *database.Tx) error {
+		q := runsdb.New(tx)
+		err := q.LockOwnerSlots(ctx, workspaceID)
+		if err != nil {
+			return err
+		}
+
+		// Runs can still wait from before the limit was turned off, and all of them may start then
+		free := int64(math.MaxInt32)
+		if m.deps.MaxConcurrentPerOwner > 0 {
+			used, err := q.CountOwnerSlots(ctx, workspaceID)
+			if err != nil {
+				return err
+			}
+			free = max(int64(m.deps.MaxConcurrentPerOwner)-used, 0)
+		}
+		err = q.GrantOwnerSlots(ctx, runsdb.GrantOwnerSlotsParams{WorkspaceID: workspaceID, Free: free})
+		if err != nil {
+			return err
+		}
+		granted, err = q.ListGrantedRuns(ctx, workspaceID)
+		return err
+	})
+	if err != nil {
+		return fmt.Errorf("failed to grant run slots: %w", err)
+	}
+
+	// Runs that were granted a slot earlier but haven't started are enqueued again, in case their submission was lost
+	for _, id := range granted {
+		err = m.enqueue(ctx, id)
+		if err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// RunFinished implements runner.Notifier, giving the slot of the finished run to the owner's next waiting run
+func (m *Module) RunFinished(ctx context.Context, run runner.Run, _ runner.Final) {
+	if m.deps.MaxConcurrentPerOwner == 0 {
+		return
+	}
+	// The reconciler repeats a failed grant, so it is logged rather than returned
+	err := m.grantSlots(ctx, run.WorkspaceID)
+	if err != nil {
+		slog.WarnContext(ctx, "Failed to start the next waiting run", slog.String("workspace", run.WorkspaceID), slog.Any("error", err))
+	}
+}
+
+// enqueue puts a run on the taskpool; the run ID is the task key, so doing it twice is harmless
+func (m *Module) enqueue(ctx context.Context, runID string) error {
 	_, err := m.pool.Submit(ctx, runTask{RunID: runID}, taskpool.WithTaskKey(runID))
 	if err != nil {
 		return fmt.Errorf("failed to submit run: %w", err)
@@ -255,7 +323,7 @@ func (m *Module) Cancel(ctx context.Context, workspaceID, runID string) error {
 }
 
 func (m *Module) registerCronJobs() error {
-	// The reconciler fails runs whose replica stopped sending heartbeats
+	// The reconciler fails runs whose replica stopped sending heartbeats, and starts waiting runs whose turn was missed
 	reconciler, err := cronjob.New("RunReconciler",
 		cronjob.WithInterval(time.Minute),
 		cronjob.WithJob(m.reconcile),
@@ -316,6 +384,18 @@ func (m *Module) reconcile(ctx context.Context) error {
 			m.notifier.RunFinished(ctx, run, final)
 		}
 		m.announceEnd(ctx, run, final)
+	}
+
+	// A crash or a changed limit can leave runs waiting although their owner has a slot free
+	workspaces, err := m.queries.ListWorkspacesWithSlots(ctx)
+	if err != nil {
+		return fmt.Errorf("failed to list workspaces with waiting runs: %w", err)
+	}
+	for _, wid := range workspaces {
+		err = m.grantSlots(ctx, wid)
+		if err != nil {
+			slog.ErrorContext(ctx, "Failed to start waiting runs", slog.String("workspace", wid), slog.Any("error", err))
+		}
 	}
 	return nil
 }

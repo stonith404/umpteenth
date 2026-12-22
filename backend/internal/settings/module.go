@@ -27,6 +27,42 @@ type Limits struct {
 	MemoryMB       int     `json:"memoryMb" minimum:"64" maximum:"262144"`
 }
 
+// MaxLimits are the instance's caps on the limits of jobs and workspaces, where zero means no cap
+type MaxLimits struct {
+	TimeoutSeconds int
+	CPUs           int
+	MemoryMB       int
+}
+
+// Clamp lowers limits to the caps, which also holds for limits saved before the caps were set
+func (c MaxLimits) Clamp(l Limits) Limits {
+	if c.TimeoutSeconds > 0 {
+		l.TimeoutSeconds = min(l.TimeoutSeconds, c.TimeoutSeconds)
+	}
+	if c.CPUs > 0 {
+		l.CPUs = min(l.CPUs, float64(c.CPUs))
+	}
+	if c.MemoryMB > 0 {
+		l.MemoryMB = min(l.MemoryMB, c.MemoryMB)
+	}
+	return l
+}
+
+// Check refuses limits above the caps, so whoever saves them learns about it instead of getting less than they asked for
+// Field names the request field that holds the limits, so the error points at it
+func (c MaxLimits) Check(field string, l Limits) error {
+	clamped := c.Clamp(l)
+	switch {
+	case clamped.TimeoutSeconds < l.TimeoutSeconds:
+		return apperror.InvalidField(field+".timeoutSeconds", "too_high", fmt.Sprintf("must be at most %d on this instance", c.TimeoutSeconds))
+	case clamped.CPUs < l.CPUs:
+		return apperror.InvalidField(field+".cpus", "too_high", fmt.Sprintf("must be at most %d on this instance", c.CPUs))
+	case clamped.MemoryMB < l.MemoryMB:
+		return apperror.InvalidField(field+".memoryMb", "too_high", fmt.Sprintf("must be at most %d on this instance", c.MemoryMB))
+	}
+	return nil
+}
+
 // WorkspaceSettings are the settings of one workspace, always fully populated with defaults
 type WorkspaceSettings struct {
 	AgentModelID      *string `json:"agentModelId"`
@@ -75,6 +111,8 @@ type Defaults struct {
 type Dependencies struct {
 	DB       *database.DB
 	Defaults Defaults
+	// MaxLimits cap the default limits
+	MaxLimits MaxLimits
 	// URLs checks the notification webhook URL against the egress guard
 	URLs URLChecker
 }
@@ -88,6 +126,7 @@ type Module struct {
 	db       *database.DB
 	queries  *settingsdb.Queries
 	defaults Defaults
+	max      MaxLimits
 	models   ModelChecker
 	urls     URLChecker
 }
@@ -96,7 +135,7 @@ type Module struct {
 func (m *Module) SetModels(c ModelChecker) { m.models = c }
 
 func New(deps Dependencies) *Module {
-	return &Module{db: deps.DB, queries: settingsdb.New(deps.DB), defaults: deps.Defaults, urls: deps.URLs}
+	return &Module{db: deps.DB, queries: settingsdb.New(deps.DB), defaults: deps.Defaults, max: deps.MaxLimits, urls: deps.URLs}
 }
 
 func (m *Module) RegisterRoutes(api huma.API, auth huma.Middlewares) {
@@ -148,6 +187,8 @@ func (m *Module) Get(ctx context.Context, workspaceID string) (WorkspaceSettings
 			_ = json.Unmarshal([]byte(row.Value), target)
 		}
 	}
+
+	s.DefaultLimits = m.max.Clamp(s.DefaultLimits)
 
 	// A unit the UI doesn't know would leave every usage figure blank, so it reads as the default
 	if s.UsageUnit != UsageTokens {
@@ -272,6 +313,10 @@ func (m *Module) update(ctx context.Context, in *updateInput) (*settingsOutput, 
 		}
 	}
 	if b.DefaultLimits != nil {
+		err = m.max.Check("defaultLimits", *b.DefaultLimits)
+		if err != nil {
+			return nil, err
+		}
 		updates["defaultLimits"] = *b.DefaultLimits
 	}
 	if b.DailySpendLimit != nil {

@@ -211,6 +211,7 @@ func (m *Module) LoadForRun(ctx context.Context, workspaceID, jobID string, play
 		return runner.JobConfig{}, err
 	}
 
+	limits := m.deps.MaxLimits.Clamp(mergeLimits(ws.DefaultLimits, dto.Limits))
 	cfg := runner.JobConfig{
 		ID:                   job.ID,
 		Instruction:          job.Instruction,
@@ -224,7 +225,7 @@ func (m *Module) LoadForRun(ctx context.Context, workspaceID, jobID string, play
 		SelfImprove:          job.SelfImprove,
 		Graduate:             job.Graduate,
 		InstructionChangedAt: job.InstructionChangedAt,
-		Limits:               effectiveLimits(ws.DefaultLimits, dto.Limits),
+		Limits:               runner.Limits{TimeoutSeconds: limits.TimeoutSeconds, MaxTurns: limits.MaxTurns, MaxCost: usdToMicro(limits.MaxCostUSD), CPUs: limits.CPUs, MemoryMB: limits.MemoryMB},
 		DailySpendLimit:      usdToMicro(ws.DailySpendLimit),
 		SideEffects:          dto.Spec.SideEffects,
 		Timezone:             deref(job.Timezone),
@@ -307,14 +308,8 @@ func usdToMicro(usd float64) int64 {
 	return int64(math.Round(usd * 1e6))
 }
 
-func effectiveLimits(d settings.Limits, o LimitOverrides) runner.Limits {
-	l := runner.Limits{
-		TimeoutSeconds: d.TimeoutSeconds,
-		MaxTurns:       d.MaxTurns,
-		MaxCost:        usdToMicro(d.MaxCostUSD),
-		CPUs:           d.CPUs,
-		MemoryMB:       d.MemoryMB,
-	}
+// mergeLimits puts the job's own limits over the workspace defaults
+func mergeLimits(l settings.Limits, o LimitOverrides) settings.Limits {
 	if o.TimeoutSeconds != nil {
 		l.TimeoutSeconds = *o.TimeoutSeconds
 	}
@@ -322,7 +317,7 @@ func effectiveLimits(d settings.Limits, o LimitOverrides) runner.Limits {
 		l.MaxTurns = *o.MaxTurns
 	}
 	if o.MaxCostUSD != nil {
-		l.MaxCost = usdToMicro(*o.MaxCostUSD)
+		l.MaxCostUSD = *o.MaxCostUSD
 	}
 	if o.CPUs != nil {
 		l.CPUs = *o.CPUs
@@ -676,25 +671,30 @@ func (m *Module) checkMounts(ctx context.Context, mounts []sandbox.Mount) error 
 	return nil
 }
 
-// checkCPUs refuses limits whose CPUs, the job's own or the workspace default, exceed what the sandbox backend can give, which would fail every run before it starts
+// checkLimits refuses limits, the job's own or the workspace defaults, above the instance's caps, or with more CPUs than the sandbox backend can give, which would fail every run before it starts
 // An unreachable adapter doesn't block saving, like in checkNetwork
-func (m *Module) checkCPUs(ctx context.Context, workspaceID string, limits LimitOverrides) error {
-	if m.deps.SandboxInfo == nil {
-		return nil
-	}
+func (m *Module) checkLimits(ctx context.Context, workspaceID string, overrides LimitOverrides) error {
 	ws, err := m.deps.Settings.Get(ctx, workspaceID)
 	if err != nil {
 		return err
 	}
-	cpus := effectiveLimits(ws.DefaultLimits, limits).CPUs
+	limits := mergeLimits(ws.DefaultLimits, overrides)
+	err = m.deps.MaxLimits.Check("limits", limits)
+	if err != nil {
+		return err
+	}
+
+	if m.deps.SandboxInfo == nil {
+		return nil
+	}
 	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
 	info, err := m.deps.SandboxInfo(ctx)
 	if err != nil {
 		return nil //nolint:nilerr // an unreachable adapter doesn't block saving
 	}
-	if info.Caps.MaxCPUs > 0 && cpus > float64(info.Caps.MaxCPUs) {
-		return apperror.InvalidField("limits.cpus", "too_high", fmt.Sprintf("must be at most %d, the number of CPUs the sandbox host has, and is %g", info.Caps.MaxCPUs, cpus))
+	if info.Caps.MaxCPUs > 0 && limits.CPUs > float64(info.Caps.MaxCPUs) {
+		return apperror.InvalidField("limits.cpus", "too_high", fmt.Sprintf("must be at most %d, the number of CPUs the sandbox host has, and is %g", info.Caps.MaxCPUs, limits.CPUs))
 	}
 	return nil
 }
@@ -723,7 +723,7 @@ func (m *Module) createJob(ctx context.Context, workspaceID string, userID *stri
 	if err != nil {
 		return jobsdb.Job{}, err
 	}
-	err = m.checkCPUs(ctx, workspaceID, f.Limits)
+	err = m.checkLimits(ctx, workspaceID, f.Limits)
 	if err != nil {
 		return jobsdb.Job{}, err
 	}

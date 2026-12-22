@@ -278,6 +278,7 @@ type Run struct {
 	VerifyCost            int64
 	VerifyTokens          int64
 	HandedOver            bool
+	SlotState             string
 }
 
 type RunEvent struct {

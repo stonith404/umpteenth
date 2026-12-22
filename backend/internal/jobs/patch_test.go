@@ -10,7 +10,9 @@ import (
 
 	"github.com/stonith404/umpteenth/backend/internal/jobs/jobsdb"
 	"github.com/stonith404/umpteenth/backend/internal/playbook"
+	"github.com/stonith404/umpteenth/backend/internal/runner"
 	"github.com/stonith404/umpteenth/backend/internal/sandbox"
+	"github.com/stonith404/umpteenth/backend/internal/settings"
 	"github.com/stonith404/umpteenth/backend/internal/testutil"
 )
 
@@ -181,4 +183,21 @@ func TestCPULimitStaysWithinTheSandboxHost(t *testing.T) {
 	// A backend without a bound accepts any limit
 	hostCPUs = 0
 	require.NoError(t, m.patchJob(t.Context(), wid, job.ID, jobPatch{Limits: &LimitOverrides{CPUs: new(8.0)}}.apply))
+}
+
+func TestLimitsStayWithinTheInstanceCaps(t *testing.T) {
+	m, _, db := newTestModule(t)
+	wid := testutil.SeedWorkspace(t, db)
+	job, err := m.createJob(t.Context(), wid, nil, jobFields{Name: "n", Instruction: "i", Limits: LimitOverrides{CPUs: new(64.0), MemoryMB: new(512)}})
+	require.NoError(t, err)
+
+	// A job from before the caps gets no more than they allow, and keeps the limits below them
+	m.deps.MaxLimits = settings.MaxLimits{TimeoutSeconds: 600, CPUs: 2, MemoryMB: 2048}
+	cfg, err := m.LoadForRun(t.Context(), wid, job.ID, 0)
+	require.NoError(t, err)
+	require.Equal(t, runner.Limits{TimeoutSeconds: 600, MaxTurns: 60, MaxCost: 2_000_000, CPUs: 2, MemoryMB: 512}, cfg.Limits)
+
+	// It can still be edited, as long as the edit leaves its limits alone
+	require.NoError(t, m.patchJob(t.Context(), wid, job.ID, jobPatch{Name: new("renamed")}.apply))
+	require.ErrorContains(t, m.patchJob(t.Context(), wid, job.ID, jobPatch{Limits: &LimitOverrides{TimeoutSeconds: new(60), MemoryMB: new(4096)}}.apply), "at most 2048")
 }

@@ -260,6 +260,12 @@ type Kubernetes struct {
 type Runs struct {
 	// MaxConcurrent is how many runs execute at once on each replica
 	MaxConcurrent int `yaml:"max_concurrent" default:"3"`
+	// MaxConcurrentPerOwner is how many runs execute at once over all workspaces one person owns, counted across replicas; 0 means no limit
+	MaxConcurrentPerOwner int `yaml:"max_concurrent_per_owner"`
+	// MaxTimeoutSeconds, MaxCPUs and MaxMemoryMB cap what jobs and workspace defaults may ask for; 0 leaves only the bounds of the forms
+	MaxTimeoutSeconds int `yaml:"max_timeout_seconds"`
+	MaxCPUs           int `yaml:"max_cpus"`
+	MaxMemoryMB       int `yaml:"max_memory_mb"`
 	// RetentionDays only seeds new workspaces, which can change it in their settings
 	RetentionDays int `yaml:"retention_days" default:"90"`
 }

@@ -29,6 +29,13 @@ config:
   workspaces:
     # Without workspaces, everyone who signs in shares one and sees each other's jobs
     enabled: true
+  runs:
+    # Without these limits, a single customer could take every run slot, or ask for sandboxes no node can hold
+    # Size them so that a few customers at their limit still fit replicaCount × runs.max_concurrent and your sandbox nodes
+    max_concurrent_per_owner: 2
+    max_timeout_seconds: 3600
+    max_cpus: 2
+    max_memory_mb: 4096
   network:
     # Model providers, MCP servers, webhooks and image registries that people enter must not lead into the cluster
     allow_private_targets: false

@@ -188,6 +188,10 @@ The `kubernetes` adapter has options of its own under `sandbox.kubernetes`, whic
 | Option | Default | Description |
 |---|---|---|
 | `runs.max_concurrent`<br />`RUNS_MAX_CONCURRENT` | `3` | Runs executing at once on this replica. More runs wait as `queued`. |
+| `runs.max_concurrent_per_owner`<br />`RUNS_MAX_CONCURRENT_PER_OWNER` | `0` | Runs executing at once over all workspaces that one person owns, counted across replicas. More of their runs wait as `queued` without holding up anyone else's. `0` sets no limit. |
+| `runs.max_timeout_seconds`<br />`RUNS_MAX_TIMEOUT_SECONDS` | `0` | The highest **Timeout** a job or a workspace default may set, at least 30. A run of a job saved with more gets this much, which also goes for the two options below. `0` leaves the bounds of [Job settings](../../reference/job-settings/#sandbox). |
+| `runs.max_cpus`<br />`RUNS_MAX_CPUS` | `0` | The highest **CPUs** limit, as a whole number. |
+| `runs.max_memory_mb`<br />`RUNS_MAX_MEMORY_MB` | `0` | The highest **Memory** limit, at least 64. |
 | `runs.retention_days`<br />`RUNS_RETENTION_DAYS` | `90` | The workspace default of **Retention**. Every night Umpteenth deletes the events and files of runs that finished longer ago than that, and keeps the run records. |
 
 ### Network

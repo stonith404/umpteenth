@@ -68,6 +68,8 @@ An empty limit field uses the workspace's value under **Settings → General →
 | **CPUs** | 1 | 0.1 to 64, and with Docker at most the number of CPUs the host has |
 | **Memory** | 1024 MB | 64 to 262,144 MB, without swap |
 
+Your instance can cap the timeout, CPUs and memory below these bounds ([Configuration](../../deployment/configuration/#runs)).
+
 ## Learning
 
 Reflection and graduation have their own page, [How jobs learn](../../guides/self-improvement/).

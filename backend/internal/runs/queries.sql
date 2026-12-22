@@ -106,3 +106,43 @@ DELETE FROM kv WHERE key = sqlc.arg(key);
 -- The status guard keeps a run that was claimed or started reflecting since it was loaded from being deleted underneath its runner
 DELETE FROM runs WHERE workspace_id = sqlc.arg(workspace_id) AND id = sqlc.arg(id)
   AND status IN ('succeeded', 'failed', 'cancelled', 'timed_out', 'skipped') AND reflection <> 'pending';
+
+-- name: RequestSlot :one
+-- unscoped: the run ID comes from the job actor
+-- A run that already waits for a slot or holds one keeps its place, so submitting it twice is harmless
+UPDATE runs SET slot_state = CASE WHEN slot_state = '' THEN 'waiting' ELSE slot_state END WHERE id = sqlc.arg(id) RETURNING workspace_id;
+
+-- name: LockOwnerSlots :exec
+-- Writing one row that all workspaces of an owner agree on makes replicas take turns, so together they never grant more slots than the owner has
+UPDATE workspaces SET name = name WHERE id = (
+  SELECT MIN(w.id) FROM workspaces w WHERE w.id = sqlc.arg(workspace_id) OR w.id IN (
+    SELECT sibling.workspace_id FROM workspace_members o JOIN workspace_members sibling ON sibling.user_id = o.user_id AND sibling.role = 'owner'
+    WHERE o.workspace_id = sqlc.arg(workspace_id) AND o.role = 'owner'));
+
+-- name: CountOwnerSlots :one
+-- Counts the slots in use over all workspaces of the workspace's owner, since a limit per workspace could be dodged by creating more of them
+SELECT COUNT(*) FROM runs r
+WHERE (r.status IN ('provisioning', 'running', 'verifying') OR (r.status = 'queued' AND r.slot_state = 'granted'))
+  AND (r.workspace_id = sqlc.arg(workspace_id) OR r.workspace_id IN (
+    SELECT sibling.workspace_id FROM workspace_members o JOIN workspace_members sibling ON sibling.user_id = o.user_id AND sibling.role = 'owner'
+    WHERE o.workspace_id = sqlc.arg(workspace_id) AND o.role = 'owner'));
+
+-- name: GrantOwnerSlots :exec
+UPDATE runs SET slot_state = 'granted' WHERE id IN (
+  SELECT r.id FROM runs r
+  WHERE r.status = 'queued' AND r.slot_state = 'waiting'
+    AND (r.workspace_id = sqlc.arg(workspace_id) OR r.workspace_id IN (
+      SELECT sibling.workspace_id FROM workspace_members o JOIN workspace_members sibling ON sibling.user_id = o.user_id AND sibling.role = 'owner'
+      WHERE o.workspace_id = sqlc.arg(workspace_id) AND o.role = 'owner'))
+  ORDER BY r.queued_at, r.id LIMIT CAST(sqlc.arg(free) AS BIGINT));
+
+-- name: ListGrantedRuns :many
+SELECT r.id FROM runs r
+WHERE r.status = 'queued' AND r.slot_state = 'granted'
+  AND (r.workspace_id = sqlc.arg(workspace_id) OR r.workspace_id IN (
+    SELECT sibling.workspace_id FROM workspace_members o JOIN workspace_members sibling ON sibling.user_id = o.user_id AND sibling.role = 'owner'
+    WHERE o.workspace_id = sqlc.arg(workspace_id) AND o.role = 'owner'));
+
+-- name: ListWorkspacesWithSlots :many
+-- unscoped: the reconciler looks across workspaces for runs whose slot was never granted or whose submission was lost
+SELECT DISTINCT workspace_id FROM runs WHERE status = 'queued' AND slot_state <> '';

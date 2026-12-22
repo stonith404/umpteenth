@@ -19,6 +19,7 @@ import (
 	"github.com/stonith404/umpteenth/backend/internal/runner"
 	"github.com/stonith404/umpteenth/backend/internal/runs"
 	"github.com/stonith404/umpteenth/backend/internal/sandbox"
+	"github.com/stonith404/umpteenth/backend/internal/settings"
 	"github.com/stonith404/umpteenth/backend/internal/utils/crypto"
 )
 
@@ -250,7 +251,7 @@ func (m *Module) applyPatch(ctx context.Context, wid, jobID string, edit func(*j
 	if err != nil {
 		return false, err
 	}
-	mountsBefore, modelsBefore, cpusBefore := slices.Clone(f.Mounts), f.models(), f.Limits.CPUs
+	mountsBefore, modelsBefore, limitsBefore := slices.Clone(f.Mounts), f.models(), mergeLimits(settings.Limits{}, f.Limits)
 	edit(&f)
 	err = f.normalize()
 	if err != nil {
@@ -293,9 +294,9 @@ func (m *Module) applyPatch(ctx context.Context, wid, jobID string, edit func(*j
 			return false, err
 		}
 	}
-	// Only a changed CPU limit is checked, so a job from before its host lost CPUs can still be edited
-	if deref(f.Limits.CPUs) != deref(cpusBefore) {
-		err = m.checkCPUs(ctx, wid, f.Limits)
+	// Only changed limits are checked, so a job from before its host lost CPUs or the instance lowered its caps can still be edited
+	if mergeLimits(settings.Limits{}, f.Limits) != limitsBefore {
+		err = m.checkLimits(ctx, wid, f.Limits)
 		if err != nil {
 			return false, err
 		}

@@ -122,11 +122,13 @@ func initServices(ctx context.Context, cfg *config.Config, db *database.DB, acto
 		return nil, err
 	}
 
+	maxLimits := settings.MaxLimits{TimeoutSeconds: cfg.Runs.MaxTimeoutSeconds, CPUs: cfg.Runs.MaxCPUs, MemoryMB: cfg.Runs.MaxMemoryMB}
+
 	// Settings come before auth, since the session tells every page the unit its workspace shows usage in
 	svc.settings = settings.New(settings.Dependencies{DB: db, URLs: guard, Defaults: settings.Defaults{
 		Image:         cfg.Sandbox.Image,
 		RetentionDays: cfg.Runs.RetentionDays,
-	}})
+	}, MaxLimits: maxLimits})
 	svc.auth, err = auth.New(auth.Dependencies{
 		DB:            db,
 		Workspaces:    svc.workspaces,
@@ -211,8 +213,9 @@ func initServices(ctx context.Context, cfg *config.Config, db *database.DB, acto
 
 	svc.runs, err = runs.New(runs.Dependencies{
 		DB: db, Actors: actors, Bus: bus, Storage: fileStorage, Adapter: svc.adapter,
-		MaxConcurrentRuns:   cfg.Runs.MaxConcurrent,
-		MaintenanceDisabled: cfg.App.Env.IsTest(),
+		MaxConcurrentRuns:     cfg.Runs.MaxConcurrent,
+		MaxConcurrentPerOwner: cfg.Runs.MaxConcurrentPerOwner,
+		MaintenanceDisabled:   cfg.App.Env.IsTest(),
 		RetentionDays: func(ctx context.Context, wid string) int {
 			ws, err := svc.settings.Get(ctx, wid)
 			if err != nil {
@@ -226,7 +229,7 @@ func initServices(ctx context.Context, cfg *config.Config, db *database.DB, acto
 	}
 
 	svc.jobs, err = jobs.New(jobs.Dependencies{
-		DB: db, Actors: actors, Runs: svc.runs, Playbooks: svc.playbook, Settings: svc.settings,
+		DB: db, Actors: actors, Runs: svc.runs, Playbooks: svc.playbook, Settings: svc.settings, MaxLimits: maxLimits,
 		Models: modelResolver{svc.providers.Service()}, Secrets: svc.secrets, MCP: svc.mcpServers, Skills: svc.skills,
 		SandboxInfo:    svc.sandboxInfo,
 		WebhookLimiter: webhookLimiter,
@@ -267,7 +270,7 @@ func initServices(ctx context.Context, cfg *config.Config, db *database.DB, acto
 	}
 
 	// Modules the jobs module depends on also call back into it, which closes the cycle once it exists
-	svc.runs.SetJobs(svc.jobs, notifiers{svc.jobs, svc.notifications})
+	svc.runs.SetJobs(svc.jobs, notifiers{svc.jobs, svc.runs, svc.notifications})
 	svc.playbook.SetDependencies(svc.jobs, svc.images)
 	svc.secrets.SetJobs(svc.jobs)
 	svc.mcpServers.SetJobs(svc.jobs)
@@ -281,7 +284,7 @@ func initServices(ctx context.Context, cfg *config.Config, db *database.DB, acto
 			State: stateStores{svc.jobs}, Adapter: svc.adapter, Images: svc.images,
 			Tools:    []runner.ToolProvider{svc.mcpServers},
 			Skills:   svc.skills,
-			Notifier: notifiers{svc.jobs, svc.reflection, svc.notifications}, Cancel: svc.runs, Live: registry, Bus: bus, Storage: fileStorage,
+			Notifier: notifiers{svc.jobs, svc.runs, svc.reflection, svc.notifications}, Cancel: svc.runs, Live: registry, Bus: bus, Storage: fileStorage,
 			HostID:         hostID,
 			CACertificates: caCertificates,
 		})

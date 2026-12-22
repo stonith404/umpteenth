@@ -114,6 +114,16 @@ func (c *Config) Validate() error {
 		c.Runs.MaxConcurrent = 1
 	}
 
+	// A cap below what every job needs at least would leave no job able to run
+	for _, limit := range []struct {
+		key        string
+		value, min int
+	}{{"runs.max_concurrent_per_owner", c.Runs.MaxConcurrentPerOwner, 1}, {"runs.max_timeout_seconds", c.Runs.MaxTimeoutSeconds, 30}, {"runs.max_cpus", c.Runs.MaxCPUs, 1}, {"runs.max_memory_mb", c.Runs.MaxMemoryMB, 64}} {
+		if limit.value != 0 && limit.value < limit.min {
+			return fmt.Errorf("%s must be 0 for no limit or at least %d", describe(limit.key), limit.min)
+		}
+	}
+
 	// The nightly prune empties every run that finished before now minus the retention, so 0 or less would wipe every finished run instead of keeping them forever
 	if c.Runs.RetentionDays < 1 {
 		return errors.New(describe("runs.retention_days") + " must be at least 1 day")

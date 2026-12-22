@@ -59,6 +59,22 @@ func (q *Queries) CountActiveRuns(ctx context.Context, workspaceID string) (int6
 	return count, err
 }
 
+const countOwnerSlots = `-- name: CountOwnerSlots :one
+SELECT COUNT(*) FROM runs r
+WHERE (r.status IN ('provisioning', 'running', 'verifying') OR (r.status = 'queued' AND r.slot_state = 'granted'))
+  AND (r.workspace_id = $1 OR r.workspace_id IN (
+    SELECT sibling.workspace_id FROM workspace_members o JOIN workspace_members sibling ON sibling.user_id = o.user_id AND sibling.role = 'owner'
+    WHERE o.workspace_id = $1 AND o.role = 'owner'))
+`
+
+// Counts the slots in use over all workspaces of the workspace's owner, since a limit per workspace could be dodged by creating more of them
+func (q *Queries) CountOwnerSlots(ctx context.Context, workspaceID string) (int64, error) {
+	row := q.db.QueryRowContext(ctx, countOwnerSlots, workspaceID)
+	var count int64
+	err := row.Scan(&count)
+	return count, err
+}
+
 const createRun = `-- name: CreateRun :exec
 INSERT INTO runs (id, workspace_id, job_id, number, status, mode, trigger, triggered_by, input, instructions, playbook_version, model_id, queued_at, error, finished_at)
 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15)
@@ -224,7 +240,7 @@ func (q *Queries) GetPruneWatermark(ctx context.Context, key string) (string, er
 }
 
 const getRun = `-- name: GetRun :one
-SELECT id, workspace_id, job_id, number, status, mode, fell_back, trigger, triggered_by, input, instructions, playbook_version, model_id, image_id, image_ref, host_id, heartbeat_at, broker_token_hash, sandbox_adapter, sandbox_id, sandbox_isolation, queued_at, started_at, finished_at, ms_queue, ms_provision, ms_llm, ms_tools, ms_total, turns, tok_in, tok_out, tok_cache_read, tok_cache_write, cost, summary, outputs, error, cancel_requested, reflection, reflection_requested_at, reflection_error, reflection_summary, reflection_ops, reflection_version, reflection_cost, reflection_tokens, verify_cost, verify_tokens, handed_over FROM runs WHERE workspace_id = $1 AND id = $2
+SELECT id, workspace_id, job_id, number, status, mode, fell_back, trigger, triggered_by, input, instructions, playbook_version, model_id, image_id, image_ref, host_id, heartbeat_at, broker_token_hash, sandbox_adapter, sandbox_id, sandbox_isolation, queued_at, started_at, finished_at, ms_queue, ms_provision, ms_llm, ms_tools, ms_total, turns, tok_in, tok_out, tok_cache_read, tok_cache_write, cost, summary, outputs, error, cancel_requested, reflection, reflection_requested_at, reflection_error, reflection_summary, reflection_ops, reflection_version, reflection_cost, reflection_tokens, verify_cost, verify_tokens, handed_over, slot_state FROM runs WHERE workspace_id = $1 AND id = $2
 `
 
 type GetRunParams struct {
@@ -286,6 +302,7 @@ func (q *Queries) GetRun(ctx context.Context, arg GetRunParams) (Run, error) {
 		&i.VerifyCost,
 		&i.VerifyTokens,
 		&i.HandedOver,
+		&i.SlotState,
 	)
 	return i, err
 }
@@ -303,7 +320,7 @@ func (q *Queries) GetRunByBrokerToken(ctx context.Context, brokerTokenHash *stri
 }
 
 const getRunUnscoped = `-- name: GetRunUnscoped :one
-SELECT id, workspace_id, job_id, number, status, mode, fell_back, trigger, triggered_by, input, instructions, playbook_version, model_id, image_id, image_ref, host_id, heartbeat_at, broker_token_hash, sandbox_adapter, sandbox_id, sandbox_isolation, queued_at, started_at, finished_at, ms_queue, ms_provision, ms_llm, ms_tools, ms_total, turns, tok_in, tok_out, tok_cache_read, tok_cache_write, cost, summary, outputs, error, cancel_requested, reflection, reflection_requested_at, reflection_error, reflection_summary, reflection_ops, reflection_version, reflection_cost, reflection_tokens, verify_cost, verify_tokens, handed_over FROM runs WHERE id = $1
+SELECT id, workspace_id, job_id, number, status, mode, fell_back, trigger, triggered_by, input, instructions, playbook_version, model_id, image_id, image_ref, host_id, heartbeat_at, broker_token_hash, sandbox_adapter, sandbox_id, sandbox_isolation, queued_at, started_at, finished_at, ms_queue, ms_provision, ms_llm, ms_tools, ms_total, turns, tok_in, tok_out, tok_cache_read, tok_cache_write, cost, summary, outputs, error, cancel_requested, reflection, reflection_requested_at, reflection_error, reflection_summary, reflection_ops, reflection_version, reflection_cost, reflection_tokens, verify_cost, verify_tokens, handed_over, slot_state FROM runs WHERE id = $1
 `
 
 // unscoped: used by the runs taskpool, which is keyed by the globally unique run ID
@@ -361,8 +378,29 @@ func (q *Queries) GetRunUnscoped(ctx context.Context, id string) (Run, error) {
 		&i.VerifyCost,
 		&i.VerifyTokens,
 		&i.HandedOver,
+		&i.SlotState,
 	)
 	return i, err
+}
+
+const grantOwnerSlots = `-- name: GrantOwnerSlots :exec
+UPDATE runs SET slot_state = 'granted' WHERE id IN (
+  SELECT r.id FROM runs r
+  WHERE r.status = 'queued' AND r.slot_state = 'waiting'
+    AND (r.workspace_id = $1 OR r.workspace_id IN (
+      SELECT sibling.workspace_id FROM workspace_members o JOIN workspace_members sibling ON sibling.user_id = o.user_id AND sibling.role = 'owner'
+      WHERE o.workspace_id = $1 AND o.role = 'owner'))
+  ORDER BY r.queued_at, r.id LIMIT CAST($2 AS BIGINT))
+`
+
+type GrantOwnerSlotsParams struct {
+	WorkspaceID string
+	Free        int64
+}
+
+func (q *Queries) GrantOwnerSlots(ctx context.Context, arg GrantOwnerSlotsParams) error {
+	_, err := q.db.ExecContext(ctx, grantOwnerSlots, arg.WorkspaceID, arg.Free)
+	return err
 }
 
 const heartbeatRun = `-- name: HeartbeatRun :one
@@ -394,6 +432,37 @@ type ListFinishedRunIDsBeforeParams struct {
 
 func (q *Queries) ListFinishedRunIDsBefore(ctx context.Context, arg ListFinishedRunIDsBeforeParams) ([]string, error) {
 	rows, err := q.db.QueryContext(ctx, listFinishedRunIDsBefore, arg.WorkspaceID, arg.Before, arg.After)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []string{}
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		items = append(items, id)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listGrantedRuns = `-- name: ListGrantedRuns :many
+SELECT r.id FROM runs r
+WHERE r.status = 'queued' AND r.slot_state = 'granted'
+  AND (r.workspace_id = $1 OR r.workspace_id IN (
+    SELECT sibling.workspace_id FROM workspace_members o JOIN workspace_members sibling ON sibling.user_id = o.user_id AND sibling.role = 'owner'
+    WHERE o.workspace_id = $1 AND o.role = 'owner'))
+`
+
+func (q *Queries) ListGrantedRuns(ctx context.Context, workspaceID string) ([]string, error) {
+	rows, err := q.db.QueryContext(ctx, listGrantedRuns, workspaceID)
 	if err != nil {
 		return nil, err
 	}
@@ -554,6 +623,47 @@ func (q *Queries) ListWorkspaceIDs(ctx context.Context) ([]string, error) {
 	return items, nil
 }
 
+const listWorkspacesWithSlots = `-- name: ListWorkspacesWithSlots :many
+SELECT DISTINCT workspace_id FROM runs WHERE status = 'queued' AND slot_state <> ''
+`
+
+// unscoped: the reconciler looks across workspaces for runs whose slot was never granted or whose submission was lost
+func (q *Queries) ListWorkspacesWithSlots(ctx context.Context) ([]string, error) {
+	rows, err := q.db.QueryContext(ctx, listWorkspacesWithSlots)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []string{}
+	for rows.Next() {
+		var workspace_id string
+		if err := rows.Scan(&workspace_id); err != nil {
+			return nil, err
+		}
+		items = append(items, workspace_id)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const lockOwnerSlots = `-- name: LockOwnerSlots :exec
+UPDATE workspaces SET name = name WHERE id = (
+  SELECT MIN(w.id) FROM workspaces w WHERE w.id = $1 OR w.id IN (
+    SELECT sibling.workspace_id FROM workspace_members o JOIN workspace_members sibling ON sibling.user_id = o.user_id AND sibling.role = 'owner'
+    WHERE o.workspace_id = $1 AND o.role = 'owner'))
+`
+
+// Writing one row that all workspaces of an owner agree on makes replicas take turns, so together they never grant more slots than the owner has
+func (q *Queries) LockOwnerSlots(ctx context.Context, workspaceID string) error {
+	_, err := q.db.ExecContext(ctx, lockOwnerSlots, workspaceID)
+	return err
+}
+
 const requestCancel = `-- name: RequestCancel :execrows
 UPDATE runs SET cancel_requested = TRUE WHERE workspace_id = $1 AND id = $2 AND status IN ('queued', 'provisioning', 'running', 'verifying')
 `
@@ -569,6 +679,19 @@ func (q *Queries) RequestCancel(ctx context.Context, arg RequestCancelParams) (i
 		return 0, err
 	}
 	return result.RowsAffected()
+}
+
+const requestSlot = `-- name: RequestSlot :one
+UPDATE runs SET slot_state = CASE WHEN slot_state = '' THEN 'waiting' ELSE slot_state END WHERE id = $1 RETURNING workspace_id
+`
+
+// unscoped: the run ID comes from the job actor
+// A run that already waits for a slot or holds one keeps its place, so submitting it twice is harmless
+func (q *Queries) RequestSlot(ctx context.Context, id string) (string, error) {
+	row := q.db.QueryRowContext(ctx, requestSlot, id)
+	var workspace_id string
+	err := row.Scan(&workspace_id)
+	return workspace_id, err
 }
 
 const setPruneWatermark = `-- name: SetPruneWatermark :exec

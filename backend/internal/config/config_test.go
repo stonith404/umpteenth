@@ -363,3 +363,8 @@ func TestValidateChecksTheMCPOAuthProvider(t *testing.T) {
 	_, err = load(writeFile(t, "config.yml", providers+"mcp:\n  oauth_provider: github\n"), devEnv)
 	require.ErrorContains(t, err, `mcp.oauth_provider (MCP_OAUTH_PROVIDER) names "github", which has to be an oidc provider`)
 }
+
+func TestValidateRejectsCapsThatWouldLeaveNoJobAbleToRun(t *testing.T) {
+	_, err := load(writeFile(t, "config.yml", "runs:\n  max_memory_mb: 32\n"), devEnv)
+	require.ErrorContains(t, err, "runs.max_memory_mb (RUNS_MAX_MEMORY_MB) must be 0 for no limit or at least 64")
+}

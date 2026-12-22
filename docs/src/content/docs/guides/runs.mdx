@@ -26,7 +26,7 @@ You can stop it in any live status.
 
 | Status | Meaning |
 |---|---|
-| **Queued** | The run waits for a free slot, or for the job's active run to end if the job queues overlapping runs. Each replica executes at most [`runs.max_concurrent`](../../deployment/configuration/#runs) runs at once, 3 by default. |
+| **Queued** | The run waits for a free slot, or for the job's active run to end if the job queues overlapping runs. Each replica executes at most [`runs.max_concurrent`](../../deployment/configuration/#runs) runs at once, 3 by default, and `runs.max_concurrent_per_owner` can limit the runs of one workspace owner. |
 | **Provisioning** | Umpteenth prepares the job's image and the sandbox, then runs the setup script. |
 | **Running** | The agent works, or a graduated job's main script runs. |
 | **Verifying** | Scripted runs only. Umpteenth checks what the main script did, and if a check fails, the run goes back to **Running** while the agent takes over. |

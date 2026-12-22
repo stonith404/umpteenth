@@ -1,0 +1,99 @@
+//go:build unit
+
+package runs
+
+import (
+	"sync"
+	"testing"
+
+	"github.com/italypaleale/francis/host/local"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
+	"github.com/stonith404/umpteenth/backend/internal/database"
+	"github.com/stonith404/umpteenth/backend/internal/events"
+	"github.com/stonith404/umpteenth/backend/internal/runner"
+	"github.com/stonith404/umpteenth/backend/internal/testutil"
+)
+
+// newSlotsFixture returns a module whose runs stay queued, since it has no runner, so a test sees which of them were granted a slot
+func newSlotsFixture(t *testing.T, perOwner int) (m *Module, db *database.DB, slot func(runID string) string) {
+	t.Helper()
+	db = testutil.NewDatabaseForTest(t)
+	testutil.NewActorHostForTest(t, func(t *testing.T, host *local.Host) {
+		var err error
+		m, err = New(Dependencies{DB: db, Actors: host, Bus: events.NewLocalBus(), MaxConcurrentRuns: 1, MaxConcurrentPerOwner: perOwner, MaintenanceDisabled: true})
+		require.NoError(t, err)
+	})
+	slot = func(runID string) string {
+		run, err := m.queries.GetRunUnscoped(t.Context(), runID)
+		require.NoError(t, err)
+		return run.SlotState
+	}
+	return m, db, slot
+}
+
+func TestRunsOfOneOwnerShareTheirSlotsOverAllWorkspaces(t *testing.T) {
+	m, db, slot := newSlotsFixture(t, 2)
+	ctx := t.Context()
+
+	// One person owns two workspaces and is a mere member of a third, which belongs to someone else
+	owner, other := testutil.SeedUser(t, db), testutil.SeedUser(t, db)
+	first, second, foreign := testutil.SeedWorkspace(t, db), testutil.SeedWorkspace(t, db), testutil.SeedWorkspace(t, db)
+	testutil.SeedMember(t, db, first, owner, "owner")
+	testutil.SeedMember(t, db, second, owner, "owner")
+	testutil.SeedMember(t, db, foreign, other, "owner")
+	testutil.SeedMember(t, db, foreign, owner, "member")
+	firstJob, secondJob, foreignJob := testutil.SeedJob(t, db, first, "parallel"), testutil.SeedJob(t, db, second, "parallel"), testutil.SeedJob(t, db, foreign, "parallel")
+
+	running := seedRun(t, db, first, firstJob, 1, runner.StatusRunning, new(database.Now()), nil)
+	a := seedRun(t, db, first, firstJob, 2, runner.StatusQueued, nil, nil)
+	b := seedRun(t, db, second, secondJob, 1, runner.StatusQueued, nil, nil)
+	c := seedRun(t, db, first, firstJob, 3, runner.StatusQueued, nil, nil)
+	elsewhere := seedRun(t, db, foreign, foreignJob, 1, runner.StatusQueued, nil, nil)
+	unsubmitted := seedRun(t, db, first, firstJob, 4, runner.StatusQueued, nil, nil)
+	for i, id := range []string{a, b, c, elsewhere, unsubmitted} {
+		testutil.Exec(t, db, "UPDATE runs SET queued_at = $1 WHERE id = $2", i, id)
+	}
+
+	// The running run and the first submitted one take both slots, while the other person's run isn't held up
+	for _, id := range []string{a, b, c, elsewhere, a} {
+		require.NoError(t, m.Submit(ctx, id))
+	}
+	assert.Equal(t, []string{"granted", "waiting", "waiting", "granted"}, []string{slot(a), slot(b), slot(c), slot(elsewhere)})
+
+	// A finished run passes its slot to the one waiting longest, even in another workspace, and never to one that still waits for its job
+	testutil.Exec(t, db, "UPDATE runs SET status = 'succeeded' WHERE id = $1", running)
+	m.RunFinished(ctx, runner.Run{WorkspaceID: first}, runner.Final{})
+	assert.Equal(t, []string{"granted", "waiting", ""}, []string{slot(b), slot(c), slot(unsubmitted)})
+
+	// Without the limit, the reconciler starts what still waits
+	m.deps.MaxConcurrentPerOwner = 0
+	require.NoError(t, m.reconcile(ctx))
+	assert.Equal(t, "granted", slot(c))
+	assert.Empty(t, slot(unsubmitted))
+}
+
+func TestRunsSubmittedAtOnceNeverExceedTheOwnersSlots(t *testing.T) {
+	m, db, slot := newSlotsFixture(t, 2)
+	wid := testutil.SeedWorkspace(t, db)
+	job := testutil.SeedJob(t, db, wid, "parallel")
+	ids := make([]string, 12)
+	for i := range ids {
+		ids[i] = seedRun(t, db, wid, job, int64(i+1), runner.StatusQueued, nil, nil)
+	}
+
+	var wg sync.WaitGroup
+	for _, id := range ids {
+		wg.Go(func() { assert.NoError(t, m.Submit(t.Context(), id)) })
+	}
+	wg.Wait()
+
+	granted := 0
+	for _, id := range ids {
+		if slot(id) == "granted" {
+			granted++
+		}
+	}
+	assert.Equal(t, 2, granted)
+}

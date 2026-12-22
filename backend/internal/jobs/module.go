@@ -74,6 +74,8 @@ type Dependencies struct {
 	Runs      RunQueue
 	Playbooks Playbooks
 	Settings  SettingsReader
+	// MaxLimits cap what a run gets, whatever its job asks for
+	MaxLimits settings.MaxLimits
 	Models    ModelResolver
 	Secrets   SecretEnv
 	MCP       MCPCatalog

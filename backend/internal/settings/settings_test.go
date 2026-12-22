@@ -103,3 +103,23 @@ func TestUsageUnitDefaultsToPriceAndSwitchesToTokens(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, UsagePrice, unit)
 }
+
+func TestDefaultLimitsStayWithinTheInstanceCaps(t *testing.T) {
+	db := testutil.NewDatabaseForTest(t)
+	wid := testutil.SeedWorkspace(t, db)
+	m := New(Dependencies{DB: db, MaxLimits: MaxLimits{TimeoutSeconds: 600, CPUs: 2}})
+	ctx := principal.WithPrincipal(t.Context(), principal.Principal{WorkspaceID: wid})
+
+	// The built-in timeout is above the cap, so it is lowered, while a limit without a cap stays
+	s, err := m.Get(ctx, wid)
+	require.NoError(t, err)
+	require.Equal(t, 600, s.DefaultLimits.TimeoutSeconds)
+	require.Equal(t, 1024, s.DefaultLimits.MemoryMB)
+
+	limits := s.DefaultLimits
+	limits.CPUs = 4
+	in := &updateInput{}
+	in.Body.DefaultLimits = &limits
+	_, err = m.update(ctx, in)
+	require.ErrorContains(t, err, "at most 2")
+}
