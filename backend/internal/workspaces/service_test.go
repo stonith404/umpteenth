@@ -380,11 +380,20 @@ func TestOwnershipOnlyChangesHands(t *testing.T) {
 	_, err := db.ExecContext(t.Context(), "UPDATE workspace_members SET role = 'owner' WHERE user_id = $1", member)
 	require.True(t, database.IsUniqueViolation(err), "got %v", err)
 
-	// Handing over makes the previous owner an admin
-	require.NoError(t, m.Transfer(t.Context(), DefaultID, member))
+	// Only the member the ownership is offered to can take it, and an offer to someone else takes back an earlier one
+	other := seedUser(t, db, "Other", "other@example.com")
+	testutil.SeedMember(t, db, DefaultID, other, "admin")
+	requireCode(t, m.OfferOwnership(t.Context(), DefaultID, seedUser(t, db, "Outsider", "")), apperror.CodeNotFound)
+	requireCode(t, m.AcceptOwnership(t.Context(), DefaultID, member), apperror.CodeConflict)
+	require.NoError(t, m.OfferOwnership(t.Context(), DefaultID, other))
+	require.NoError(t, m.OfferOwnership(t.Context(), DefaultID, member))
+	requireCode(t, m.AcceptOwnership(t.Context(), DefaultID, other), apperror.CodeConflict)
+	require.Equal(t, principal.RoleOwner, roleOf(t, m, DefaultID, owner))
+
+	// Accepting makes the previous owner an admin
+	require.NoError(t, m.AcceptOwnership(t.Context(), DefaultID, member))
 	require.Equal(t, principal.RoleOwner, roleOf(t, m, DefaultID, member))
 	require.Equal(t, principal.RoleAdmin, roleOf(t, m, DefaultID, owner))
-	requireCode(t, m.Transfer(t.Context(), DefaultID, seedUser(t, db, "Outsider", "")), apperror.CodeNotFound)
 
 	// The previous owner can leave now, and lands in a personal workspace since it was their only one
 	require.NoError(t, m.Leave(t.Context(), DefaultID, owner))
@@ -404,8 +413,9 @@ func TestAHandoverRacingARoleChangeOrRemovalLeavesAnOwner(t *testing.T) {
 		wid := testutil.SeedWorkspace(t, db)
 		testutil.SeedMember(t, db, wid, owner, "owner")
 		testutil.SeedMember(t, db, wid, successor, "admin")
+		require.NoError(t, m.OfferOwnership(t.Context(), wid, successor))
 		race(
-			func() error { return m.Transfer(context.Background(), wid, successor) },
+			func() error { return m.AcceptOwnership(context.Background(), wid, successor) },
 			func() error { return m.SetRole(context.Background(), wid, successor, principal.RoleMember) },
 			func() error { return m.Remove(context.Background(), wid, successor) },
 		)

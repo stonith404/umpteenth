@@ -84,6 +84,8 @@ func (m *Module) RegisterRoutes(api huma.API, auth huma.Middlewares) {
 	httpserver.Register(api, httpserver.Restrict(httpserver.Operation("update-workspace", http.MethodPatch, "/api/workspace", "Workspaces"), admin), auth, m.rename)
 	httpserver.Register(api, httpserver.Restrict(httpserver.Operation("delete-workspace", http.MethodDelete, "/api/workspace", "Workspaces"), owner), auth, m.deleteCurrent)
 	httpserver.Register(api, httpserver.Restrict(httpserver.Operation("transfer-workspace", http.MethodPost, "/api/workspace/transfer", "Workspaces"), owner), auth, m.transfer)
+	httpserver.Register(api, httpserver.Restrict(httpserver.Operation("accept-workspace-transfer", http.MethodPost, "/api/workspace/transfer/accept", "Workspaces"), session), auth, m.acceptTransfer)
+	httpserver.Register(api, httpserver.Restrict(httpserver.Operation("cancel-workspace-transfer", http.MethodDelete, "/api/workspace/transfer", "Workspaces"), session), auth, m.cancelTransfer)
 	httpserver.Register(api, httpserver.Restrict(httpserver.Operation("leave-workspace", http.MethodPost, "/api/workspace/leave", "Workspaces"), session), auth, m.leave)
 
 	// Its members and invites

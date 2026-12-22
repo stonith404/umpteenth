@@ -283,35 +283,38 @@ func (m *Module) Delete(ctx context.Context, workspaceID string) error {
 	return nil
 }
 
-// Transfer makes a member the owner of the workspace, and the previous owner an admin
-func (m *Module) Transfer(ctx context.Context, workspaceID, toUserID string) error {
+// OfferOwnership lets a member take over the workspace, which only happens once they accept
+func (m *Module) OfferOwnership(ctx context.Context, workspaceID, toUserID string) error {
+	role, err := m.queries.GetMemberRole(ctx, workspacesdb.GetMemberRoleParams{WorkspaceID: workspaceID, UserID: toUserID})
+	if database.IsNotFound(err) {
+		return apperror.NotFound("Member")
+	} else if err != nil {
+		return fmt.Errorf("failed to load member: %w", err)
+	}
+	if principal.Role(role) == principal.RoleOwner {
+		return apperror.Conflict("This member owns the workspace already")
+	}
+	return m.queries.OfferOwnership(ctx, workspacesdb.OfferOwnershipParams{WorkspaceID: workspaceID, UserID: toUserID})
+}
+
+// AcceptOwnership makes the member the ownership was offered to the owner of the workspace, and the previous owner an admin
+func (m *Module) AcceptOwnership(ctx context.Context, workspaceID, userID string) error {
 	return m.db.InTx(ctx, func(tx *database.Tx) error {
 		q := workspacesdb.New(tx)
 
-		// Only a member can take over, and the owner taking over changes nothing
-		role, err := q.GetMemberRole(ctx, workspacesdb.GetMemberRoleParams{WorkspaceID: workspaceID, UserID: toUserID})
-		if database.IsNotFound(err) {
-			return apperror.NotFound("Member")
-		} else if err != nil {
-			return fmt.Errorf("failed to load member: %w", err)
-		}
-		if principal.Role(role) == principal.RoleOwner {
-			return nil
-		}
-
 		// The unique owner index is checked per statement, so the current owner steps down first
-		err = q.DemoteOwner(ctx, workspaceID)
+		err := q.DemoteOwner(ctx, workspaceID)
 		if err != nil {
 			return fmt.Errorf("failed to demote the owner: %w", err)
 		}
 
-		// A member removed since the check above can't take over, and the error rolls back the demotion so the workspace keeps its owner
-		n, err := q.PromoteToOwner(ctx, workspacesdb.PromoteToOwnerParams{WorkspaceID: workspaceID, UserID: toUserID})
+		// Without an offer nobody takes over, and the error rolls back the demotion so the workspace keeps its owner
+		n, err := q.PromoteToOwner(ctx, workspacesdb.PromoteToOwnerParams{WorkspaceID: workspaceID, UserID: userID})
 		if err != nil {
 			return fmt.Errorf("failed to promote the new owner: %w", err)
 		}
 		if n == 0 {
-			return apperror.NotFound("Member")
+			return apperror.Conflict("Nobody offers you the ownership of this workspace")
 		}
 		return nil
 	})

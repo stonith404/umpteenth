@@ -370,8 +370,9 @@ type WorkspaceInvite struct {
 }
 
 type WorkspaceMember struct {
-	WorkspaceID string
-	UserID      string
-	Role        string
-	CreatedAt   int64
+	WorkspaceID      string
+	UserID           string
+	Role             string
+	CreatedAt        int64
+	OwnershipOffered bool
 }

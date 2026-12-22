@@ -65,7 +65,17 @@ SELECT role FROM workspace_members WHERE workspace_id = sqlc.arg(workspace_id) A
 UPDATE workspace_members SET role = 'admin' WHERE workspace_id = sqlc.arg(workspace_id) AND role = 'owner';
 
 -- name: PromoteToOwner :execrows
-UPDATE workspace_members SET role = 'owner' WHERE workspace_id = sqlc.arg(workspace_id) AND user_id = sqlc.arg(user_id);
+UPDATE workspace_members SET role = 'owner', ownership_offered = FALSE
+WHERE workspace_id = sqlc.arg(workspace_id) AND user_id = sqlc.arg(user_id) AND ownership_offered = TRUE;
+
+-- name: OfferOwnership :exec
+-- Offering it to one member takes back an earlier offer to another
+UPDATE workspace_members SET ownership_offered = (user_id = sqlc.arg(user_id)) WHERE workspace_id = sqlc.arg(workspace_id);
+
+-- name: WithdrawOwnershipOffer :exec
+-- The owner takes back the offer whoever has it, and everyone else only turns down their own
+UPDATE workspace_members SET ownership_offered = FALSE
+WHERE workspace_id = sqlc.arg(workspace_id) AND (user_id = sqlc.arg(user_id) OR CAST(sqlc.arg(is_owner) AS BOOLEAN));
 
 -- name: SetMemberRole :execrows
 -- The owner only changes through a handover, and leaving them out here rather than in a check before keeps a handover at the same time from being undone

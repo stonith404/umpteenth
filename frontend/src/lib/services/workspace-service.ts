@@ -8,8 +8,14 @@ export default class WorkspaceService extends APIService {
 
 	delete = () => this.unwrap(this.api.DELETE('/api/workspace'));
 
+	// Offers the ownership to a member, who becomes the owner by accepting it
 	transfer = (userId: string) =>
 		this.unwrap(this.api.POST('/api/workspace/transfer', { body: { userId } }));
+
+	acceptTransfer = () => this.unwrap(this.api.POST('/api/workspace/transfer/accept'));
+
+	// Takes back the owner's offer, or turns down the one the user got
+	cancelTransfer = () => this.unwrap(this.api.DELETE('/api/workspace/transfer'));
 
 	leave = () => this.unwrap(this.api.POST('/api/workspace/leave'));
 

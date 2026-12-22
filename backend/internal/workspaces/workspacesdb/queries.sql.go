@@ -446,6 +446,21 @@ func (q *Queries) NextEmailInvite(ctx context.Context, arg NextEmailInviteParams
 	return id, err
 }
 
+const offerOwnership = `-- name: OfferOwnership :exec
+UPDATE workspace_members SET ownership_offered = (user_id = $1) WHERE workspace_id = $2
+`
+
+type OfferOwnershipParams struct {
+	UserID      string
+	WorkspaceID string
+}
+
+// Offering it to one member takes back an earlier offer to another
+func (q *Queries) OfferOwnership(ctx context.Context, arg OfferOwnershipParams) error {
+	_, err := q.db.ExecContext(ctx, offerOwnership, arg.UserID, arg.WorkspaceID)
+	return err
+}
+
 const oldestMembership = `-- name: OldestMembership :one
 SELECT workspace_id FROM workspace_members WHERE user_id = $1 ORDER BY created_at, workspace_id LIMIT 1
 `
@@ -459,7 +474,8 @@ func (q *Queries) OldestMembership(ctx context.Context, userID string) (string, 
 }
 
 const promoteToOwner = `-- name: PromoteToOwner :execrows
-UPDATE workspace_members SET role = 'owner' WHERE workspace_id = $1 AND user_id = $2
+UPDATE workspace_members SET role = 'owner', ownership_offered = FALSE
+WHERE workspace_id = $1 AND user_id = $2 AND ownership_offered = TRUE
 `
 
 type PromoteToOwnerParams struct {
@@ -585,5 +601,22 @@ func (q *Queries) UpsertEmailInvite(ctx context.Context, arg UpsertEmailInvitePa
 		arg.CreatedAt,
 		arg.ExpiresAt,
 	)
+	return err
+}
+
+const withdrawOwnershipOffer = `-- name: WithdrawOwnershipOffer :exec
+UPDATE workspace_members SET ownership_offered = FALSE
+WHERE workspace_id = $1 AND (user_id = $2 OR CAST($3 AS BOOLEAN))
+`
+
+type WithdrawOwnershipOfferParams struct {
+	WorkspaceID string
+	UserID      string
+	IsOwner     bool
+}
+
+// The owner takes back the offer whoever has it, and everyone else only turns down their own
+func (q *Queries) WithdrawOwnershipOffer(ctx context.Context, arg WithdrawOwnershipOfferParams) error {
+	_, err := q.db.ExecContext(ctx, withdrawOwnershipOffer, arg.WorkspaceID, arg.UserID, arg.IsOwner)
 	return err
 }

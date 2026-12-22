@@ -28,6 +28,7 @@
 	import UserMinusIcon from 'phosphor-svelte/lib/UserMinus';
 	import UserPlusIcon from 'phosphor-svelte/lib/UserPlus';
 	import UsersIcon from 'phosphor-svelte/lib/Users';
+	import XIcon from 'phosphor-svelte/lib/X';
 	import type { ColumnDef } from '@tanstack/table-core';
 	import { onMount } from 'svelte';
 	import { toast } from 'svelte-sonner';
@@ -133,22 +134,51 @@
 		openConfirmDialog({
 			title: `Make ${displayName(member)} the owner`,
 			message:
-				'The owner is the only one who can delete the workspace or hand it over. You stay in the workspace as an admin.',
+				'The owner is the only one who can delete the workspace or hand it over. Once they accept, you stay in the workspace as an admin.',
 			confirm: {
-				label: 'Hand over ownership',
+				label: 'Offer ownership',
 				destructive: true,
 				action: async () => {
 					const result = await tryCatch(workspaceService.transfer(member.userId));
 					if (result.error) {
-						apiErrorToast(result.error, 'Failed to hand over ownership');
+						apiErrorToast(result.error, 'Failed to offer the ownership');
 						return;
 					}
-					toast.success(`${displayName(member)} now owns the workspace`);
+					toast.success(`${displayName(member)} can accept the ownership on this page now`);
+					await dataTable?.refresh();
+				}
+			}
+		});
+	}
+
+	function confirmAcceptOwnership() {
+		openConfirmDialog({
+			title: `Become the owner of ${user.workspace.name}`,
+			message:
+				'Its runs count towards your limits, and you can only leave the workspace after handing it over again.',
+			confirm: {
+				label: 'Accept ownership',
+				action: async () => {
+					const result = await tryCatch(workspaceService.acceptTransfer());
+					if (result.error) {
+						apiErrorToast(result.error, 'Failed to accept the ownership');
+						return;
+					}
+					toast.success('You own the workspace now');
 					await refreshAll();
 					await dataTable?.refresh();
 				}
 			}
 		});
+	}
+
+	async function cancelTransfer() {
+		const result = await tryCatch(workspaceService.cancelTransfer());
+		if (result.error) {
+			apiErrorToast(result.error, 'Failed to withdraw the offer');
+			return;
+		}
+		await dataTable?.refresh();
 	}
 
 	function confirmRemove(member: WorkspaceMember) {
@@ -221,6 +251,9 @@
 		{#if member.deactivated}
 			<Badge variant="secondary">Deactivated</Badge>
 		{/if}
+		{#if member.ownershipOffered}
+			<Badge variant="secondary">Ownership offered</Badge>
+		{/if}
 	</div>
 {/snippet}
 
@@ -257,11 +290,31 @@
 	<RowActions
 		name={displayName(member)}
 		items={[
+			member.ownershipOffered &&
+				member.userId === user.id && {
+					label: 'Accept ownership',
+					icon: CrownIcon,
+					onSelect: confirmAcceptOwnership
+				},
+			member.ownershipOffered &&
+				member.userId === user.id && {
+					label: 'Decline ownership',
+					icon: XIcon,
+					onSelect: cancelTransfer
+				},
 			isOwner &&
-				member.role !== 'owner' && {
+				member.role !== 'owner' &&
+				!member.ownershipOffered && {
 					label: 'Make owner',
 					icon: CrownIcon,
 					onSelect: () => confirmTransfer(member)
+				},
+			isOwner &&
+				member.ownershipOffered &&
+				member.userId !== user.id && {
+					label: 'Withdraw ownership offer',
+					icon: XIcon,
+					onSelect: cancelTransfer
 				},
 			canManage &&
 				user.workspacesEnabled &&

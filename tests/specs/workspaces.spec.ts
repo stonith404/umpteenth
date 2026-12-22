@@ -207,14 +207,26 @@ test('The owner hands over the workspace and can leave it then', async ({
 	page,
 	browser
 }, testInfo) => {
-	await joinWorkspace(browser, testInfo, page, accounts.bob);
+	const bob = await joinWorkspace(browser, testInfo, page, accounts.bob);
 
-	// Only a handover makes someone else the owner
+	// The owner offers the ownership, which changes nothing yet
 	await page.goto('/settings/members');
 	await page.getByRole('button', { name: 'Actions for Bob Builder' }).click();
 	await page.getByRole('menuitem', { name: 'Make owner' }).click();
-	await page.getByRole('alertdialog').getByRole('button', { name: 'Hand over ownership' }).click();
-	await expect(page.getByText('Bob Builder now owns the workspace')).toBeVisible();
+	await page.getByRole('alertdialog').getByRole('button', { name: 'Offer ownership' }).click();
+	await expect(
+		page.getByRole('row', { name: /Bob Builder/ }).getByText('Ownership offered')
+	).toBeVisible();
+	await expect(switcher(page)).toContainText('Owner');
+
+	// Bob takes it over himself, since the owner answers for the workspace's runs
+	await bob.goto('/settings/members');
+	await bob.getByRole('button', { name: 'Actions for Bob Builder' }).click();
+	await bob.getByRole('menuitem', { name: 'Accept ownership' }).click();
+	await bob.getByRole('alertdialog').getByRole('button', { name: 'Accept ownership' }).click();
+	await expect(bob.getByText('You own the workspace now')).toBeVisible();
+	await expect(switcher(bob)).toContainText('Owner');
+	await page.reload();
 	await expect(switcher(page)).toContainText('Admin');
 
 	// Leaving the only workspace lands in a new personal one

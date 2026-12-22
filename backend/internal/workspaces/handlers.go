@@ -13,6 +13,7 @@ import (
 	"github.com/stonith404/umpteenth/backend/internal/httpserver"
 	"github.com/stonith404/umpteenth/backend/internal/listquery"
 	"github.com/stonith404/umpteenth/backend/internal/principal"
+	"github.com/stonith404/umpteenth/backend/internal/workspaces/workspacesdb"
 )
 
 type workspaceDto struct {
@@ -123,7 +124,7 @@ func (m *Module) deleteCurrent(ctx context.Context, _ *struct{}) (*switchOutput,
 
 type transferInput struct {
 	Body struct {
-		UserID string `json:"userId" doc:"The member who becomes the owner"`
+		UserID string `json:"userId" doc:"The member who becomes the owner once they accept"`
 	}
 }
 
@@ -132,7 +133,23 @@ func (m *Module) transfer(ctx context.Context, in *transferInput) (*struct{}, er
 	if err != nil {
 		return nil, err
 	}
-	return nil, m.Transfer(ctx, p.WorkspaceID, in.Body.UserID)
+	return nil, m.OfferOwnership(ctx, p.WorkspaceID, in.Body.UserID)
+}
+
+func (m *Module) acceptTransfer(ctx context.Context, _ *struct{}) (*struct{}, error) {
+	p, err := caller(ctx)
+	if err != nil {
+		return nil, err
+	}
+	return nil, m.AcceptOwnership(ctx, p.WorkspaceID, p.UserID)
+}
+
+func (m *Module) cancelTransfer(ctx context.Context, _ *struct{}) (*struct{}, error) {
+	p, err := caller(ctx)
+	if err != nil {
+		return nil, err
+	}
+	return nil, m.queries.WithdrawOwnershipOffer(ctx, workspacesdb.WithdrawOwnershipOfferParams{WorkspaceID: p.WorkspaceID, UserID: p.UserID, IsOwner: p.Role == principal.RoleOwner})
 }
 
 func (m *Module) leave(ctx context.Context, _ *struct{}) (*switchOutput, error) {
@@ -152,14 +169,15 @@ func (m *Module) leave(ctx context.Context, _ *struct{}) (*switchOutput, error) 
 }
 
 type memberDto struct {
-	UserID      string         `json:"userId"`
-	Name        *string        `json:"name"`
-	Email       *string        `json:"email"`
-	Picture     *string        `json:"picture"`
-	Role        principal.Role `json:"role" enum:"owner,admin,member"`
-	JoinedAt    int64          `json:"joinedAt"`
-	LastLoginAt *int64         `json:"lastLoginAt"`
-	Deactivated bool           `json:"deactivated" doc:"Whether an instance admin deactivated the user"`
+	UserID           string         `json:"userId"`
+	Name             *string        `json:"name"`
+	Email            *string        `json:"email"`
+	Picture          *string        `json:"picture"`
+	Role             principal.Role `json:"role" enum:"owner,admin,member"`
+	JoinedAt         int64          `json:"joinedAt"`
+	LastLoginAt      *int64         `json:"lastLoginAt"`
+	Deactivated      bool           `json:"deactivated" doc:"Whether an instance admin deactivated the user"`
+	OwnershipOffered bool           `json:"ownershipOffered" doc:"Whether the owner offers this member the ownership"`
 }
 
 type listMembersInput struct {
@@ -167,7 +185,7 @@ type listMembersInput struct {
 }
 
 var membersSpec = &listquery.Spec{
-	Select:        "SELECT u.id, u.name, u.email, u.picture, m.role, m.created_at, u.last_login_at, u.disabled_at FROM workspace_members m JOIN users u ON u.id = m.user_id",
+	Select:        "SELECT u.id, u.name, u.email, u.picture, m.role, m.created_at, u.last_login_at, u.disabled_at, m.ownership_offered FROM workspace_members m JOIN users u ON u.id = m.user_id",
 	From:          "FROM workspace_members m JOIN users u ON u.id = m.user_id",
 	Sorts:         map[string]string{"name": "LOWER(COALESCE(u.name, u.email, ''))", "role": "CASE m.role WHEN 'owner' THEN 0 WHEN 'admin' THEN 1 ELSE 2 END", "joinedAt": "m.created_at", "lastLoginAt": "u.last_login_at"},
 	NullableSorts: []string{"lastLoginAt"},
@@ -181,7 +199,7 @@ func (m *Module) listMembers(ctx context.Context, in *listMembersInput) (*httpse
 	items, total, err := listquery.Run(ctx, m.db, q, in.ToQuery(), func(rows *sql.Rows) (memberDto, error) {
 		var d memberDto
 		var disabledAt *int64
-		err := rows.Scan(&d.UserID, &d.Name, &d.Email, &d.Picture, &d.Role, &d.JoinedAt, &d.LastLoginAt, &disabledAt)
+		err := rows.Scan(&d.UserID, &d.Name, &d.Email, &d.Picture, &d.Role, &d.JoinedAt, &d.LastLoginAt, &disabledAt, &d.OwnershipOffered)
 		d.Deactivated = disabledAt != nil
 		return d, err
 	})

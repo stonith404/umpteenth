@@ -1534,6 +1534,24 @@ export interface paths {
 		put?: never;
 		/** @description Requires the owner role and a signed-in session instead of an API token. */
 		post: operations['transfer-workspace'];
+		/** @description Requires a signed-in session instead of an API token. */
+		delete: operations['cancel-workspace-transfer'];
+		options?: never;
+		head?: never;
+		patch?: never;
+		trace?: never;
+	};
+	'/api/workspace/transfer/accept': {
+		parameters: {
+			query?: never;
+			header?: never;
+			path?: never;
+			cookie?: never;
+		};
+		get?: never;
+		put?: never;
+		/** @description Requires a signed-in session instead of an API token. */
+		post: operations['accept-workspace-transfer'];
 		delete?: never;
 		options?: never;
 		head?: never;
@@ -2405,6 +2423,8 @@ export interface components {
 			/** Format: int64 */
 			lastLoginAt: number | null;
 			name: string | null;
+			/** @description Whether the owner offers this member the ownership */
+			ownershipOffered: boolean;
 			picture: string | null;
 			/** @enum {string} */
 			role: 'owner' | 'admin' | 'member';
@@ -3189,7 +3209,7 @@ export interface components {
 			successRate: number;
 		};
 		TransferInputBody: {
-			/** @description The member who becomes the owner */
+			/** @description The member who becomes the owner once they accept */
 			userId: string;
 		};
 		TriggerResult: {
@@ -7514,6 +7534,60 @@ export interface operations {
 				'application/json': components['schemas']['TransferInputBody'];
 			};
 		};
+		responses: {
+			/** @description No Content */
+			204: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content?: never;
+			};
+			/** @description Error */
+			default: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/json': components['schemas']['Body'];
+				};
+			};
+		};
+	};
+	'cancel-workspace-transfer': {
+		parameters: {
+			query?: never;
+			header?: never;
+			path?: never;
+			cookie?: never;
+		};
+		requestBody?: never;
+		responses: {
+			/** @description No Content */
+			204: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content?: never;
+			};
+			/** @description Error */
+			default: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/json': components['schemas']['Body'];
+				};
+			};
+		};
+	};
+	'accept-workspace-transfer': {
+		parameters: {
+			query?: never;
+			header?: never;
+			path?: never;
+			cookie?: never;
+		};
+		requestBody?: never;
 		responses: {
 			/** @description No Content */
 			204: {
