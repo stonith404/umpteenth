@@ -7,8 +7,10 @@ import (
 	"bytes"
 	"context"
 	"log/slog"
+	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -32,10 +34,6 @@ func TestGuardedArchiveImportsAndBuildsLocalSources(t *testing.T) {
 	defer cancel()
 	info, err := cli.Info(ctx)
 	require.NoError(t, err)
-	server := httptest.NewServer(registry.New())
-	t.Cleanup(server.Close)
-	ref, err := name.ParseReference(strings.TrimPrefix(server.URL, "http://") + "/fixture:1")
-	require.NoError(t, err)
 
 	// A tiny registry image makes the test independent of public registries and existing host images
 	var archive bytes.Buffer
@@ -46,12 +44,27 @@ func TestGuardedArchiveImportsAndBuildsLocalSources(t *testing.T) {
 	require.NoError(t, tw.Close())
 	layer, err := tarball.LayerFromReader(&archive)
 	require.NoError(t, err)
+	layerDigest, err := layer.Digest()
+	require.NoError(t, err)
 	img, err := mutate.AppendLayers(empty.Image, layer)
 	require.NoError(t, err)
 	config, err := img.ConfigFile()
 	require.NoError(t, err)
 	config.OS, config.Architecture = info.OSType, normalizeArch(info.Architecture)
 	img, err = mutate.ConfigFile(img, config)
+	require.NoError(t, err)
+
+	// The registry counts how often the layer is downloaded
+	var layerPulls atomic.Int32
+	fixtures := registry.New()
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodGet && strings.HasSuffix(r.URL.Path, layerDigest.String()) {
+			layerPulls.Add(1)
+		}
+		fixtures.ServeHTTP(w, r)
+	}))
+	t.Cleanup(server.Close)
+	ref, err := name.ParseReference(strings.TrimPrefix(server.URL, "http://") + "/fixture:1")
 	require.NoError(t, err)
 	require.NoError(t, remote.Write(ref, img, remote.WithContext(ctx)))
 	guard := egress.New(true)
@@ -69,4 +82,7 @@ func TestGuardedArchiveImportsAndBuildsLocalSources(t *testing.T) {
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = a.RemoveImage(context.Background(), tag) })
 	require.NotEmpty(t, built.Digest)
+
+	// The build reuses the image imported before it
+	require.EqualValues(t, 1, layerPulls.Load())
 }
