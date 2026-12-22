@@ -26,15 +26,19 @@ const (
 	// streamGrace is how long the output stream may take to end after the process tree was killed
 	streamGrace = 2 * time.Second
 	// stateWait bounds each look at the pod that explains a failed or killed command
-	stateWait = 5 * time.Second
+	stateWait = 15 * time.Second
 	// killTimeout bounds the kill exec, whose shim gives up after its own 1.5s grace period
 	killTimeout = 10 * time.Second
 	// maxStderrBuffer caps unread stderr of an attached process, so it never blocks stdout
 	maxStderrBuffer = 1 << 20
 	// exitSIGKILL is how the shim reports a process killed by SIGKILL
 	exitSIGKILL = 128 + 9
-	// stopGrace bounds how long a command that may have died with its sandbox waits for Kubernetes to record the stop
-	stopGrace = 2 * time.Second
+	// exitKernelGone is how gVisor reports a command whose sandbox kernel went down, e.g. for exceeding the memory limit
+	exitKernelGone = 128
+	// reasonEvicted is the status reason of a pod the kubelet evicted, e.g. for filling its disk limit, unless the container's own end was recorded first
+	reasonEvicted = "Evicted"
+	// stopGrace bounds how long a command that died with its sandbox waits for Kubernetes to record why, which takes about 3 seconds for an eviction
+	stopGrace = 10 * time.Second
 )
 
 // podSandbox is one sandbox pod
@@ -208,9 +212,11 @@ func (s *podSandbox) execResult(h *execHandle, result streamResult, killed bool)
 		return res, nil
 	}
 
-	// A sandbox that reaches its TTL or runs out of memory as a whole goes down, and its commands end a moment before Kubernetes records the stop
+	// A sandbox that reaches its TTL, runs out of memory as a whole or is evicted takes its commands down before Kubernetes records the stop
+	// Commands end with the same codes on their own, e.g. git with 128, so only a sandbox that no longer answers is worth waiting for
+	mayHaveStopped := !killed && (res.ExitCode == exitSIGKILL || res.ExitCode == exitKernelGone)
 	pod, err := s.pod(ctx)
-	if err == nil && podAlive(pod) && res.ExitCode == exitSIGKILL && !killed {
+	if err == nil && mayHaveStopped && !s.responds(ctx) {
 		pod, err = s.awaitStop(ctx)
 	}
 	switch {
@@ -221,6 +227,8 @@ func (s *podSandbox) execResult(h *execHandle, result streamResult, killed bool)
 	case !podAlive(pod) && oomKilled(pod):
 		res.OOMKilled = true
 		return res, fmt.Errorf("%w: sandbox %s ran out of memory and stopped while running a command", sandbox.ErrSandboxGone, s.name)
+	case !podAlive(pod) && pod.Status.Reason == reasonEvicted:
+		return res, fmt.Errorf("%w: sandbox %s was evicted while running a command: %s", sandbox.ErrSandboxGone, s.name, pod.Status.Message)
 	case !podAlive(pod):
 		return res, fmt.Errorf("%w: sandbox %s stopped while running a command", sandbox.ErrSandboxGone, s.name)
 	case res.ExitCode == exitSIGKILL:
@@ -236,12 +244,19 @@ func (s *podSandbox) oomMarker(ctx context.Context, h *execHandle) bool {
 	return err == nil && strings.TrimSpace(string(data)) == "oom"
 }
 
-// awaitStop gives a sandbox that may be going down stopGrace to stop, and returns its state afterwards
+// responds reports whether the sandbox still runs commands
+func (s *podSandbox) responds(ctx context.Context) bool {
+	code, err := s.run(ctx, []string{bootstrapUmp, "help"}, nil, nil, nil)
+	return err == nil && code == 0
+}
+
+// awaitStop gives Kubernetes stopGrace to record why a sandbox went down, and returns the pod's state afterwards
+// The container's end shows up before the pod's, which is what carries the reason of an eviction
 func (s *podSandbox) awaitStop(ctx context.Context) (*corev1.Pod, error) {
 	deadline := time.Now().Add(stopGrace)
 	for {
 		pod, err := s.pod(ctx)
-		if err != nil || !podAlive(pod) || time.Now().After(deadline) {
+		if err != nil || pod.DeletionTimestamp != nil || oomKilled(pod) || pod.Status.Phase != corev1.PodRunning || time.Now().After(deadline) {
 			return pod, err
 		}
 		time.Sleep(100 * time.Millisecond)
