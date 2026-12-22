@@ -25,6 +25,12 @@ To keep contributions reviewable and high-quality, please follow these guideline
 
 Feature PRs that appear to be low-effort AI output may be closed without a detailed review.
 
+## Contributor License Agreement
+
+Umpteenth is licensed under the [AGPL-3.0](LICENSE). Before we can merge your first pull request, you have to sign our [Contributor License Agreement](CLA.md), which you will be asked to do on the pull request.
+
+You keep the copyright to your contribution. The agreement gives the maintainer the right to use it and to also license it under other terms, including commercial ones.
+
 ## Getting started
 
 ### Submit a Pull Request
