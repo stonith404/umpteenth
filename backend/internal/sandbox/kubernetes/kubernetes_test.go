@@ -356,14 +356,57 @@ func TestBuildPodsTrustTheExtraCACertificates(t *testing.T) {
 
 // Nodes pull a job's image themselves, so a job could otherwise make them connect to addresses its sandbox can't reach
 func TestCreateRefusesImagesOnPrivateRegistries(t *testing.T) {
-	a := testAdapter(t, Config{Registry: "10.0.0.9:5000/jobs", DefaultImage: "10.0.0.8:5000/sandbox:1", CheckURL: egress.New(false).CheckURL})
+	a := testAdapter(t, Config{Registry: "10.0.0.9:5000/jobs", DefaultImage: "10.0.0.8:5000/sandbox:1", RegistryTransport: egress.New(false).HTTPClient(0).Transport})
 	for _, image := range []string{"10.0.0.5:5432/x:1", "169.254.169.254/latest:1", "[::1]:5000/x:1", "localhost:5000/x:1"} {
 		_, err := a.Create(t.Context(), sandbox.Spec{Image: image, JobID: "1"})
-		require.ErrorContains(t, err, "private or local network address", image)
+		require.ErrorIs(t, err, egress.ErrBlocked, image)
 	}
+}
 
-	// The configured registry is the operator's choice
-	require.NoError(t, a.checkRegistry(t.Context(), "10.0.0.9:5000/jobs/job-1:abc"))
+// A node also runs images it has cached or can pull with credentials of its own, which a job could otherwise start from by naming them
+func TestCreateStartsOnlyPublicImages(t *testing.T) {
+	images := ggcrregistry.New()
+	registry := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if strings.HasPrefix(r.URL.Path, "/v2/private/") {
+			http.Error(w, "authentication required", http.StatusUnauthorized)
+			return
+		}
+		images.ServeHTTP(w, r)
+	}))
+	t.Cleanup(registry.Close)
+	public, err := name.NewTag(strings.TrimPrefix(registry.URL, "http://") + "/public:1")
+	require.NoError(t, err)
+	require.NoError(t, remote.Write(public, empty.Image))
+
+	// The API server takes the environment and ends the creation at the pod
+	var pods []corev1.Pod
+	api := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodPost && strings.HasSuffix(r.URL.Path, "/pods") {
+			var pod corev1.Pod
+			_ = json.NewDecoder(r.Body).Decode(&pod)
+			pods = append(pods, pod)
+			http.Error(w, "stop", http.StatusInternalServerError)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte("{}"))
+	}))
+	t.Cleanup(api.Close)
+	a := testAdapter(t, Config{DefaultImage: "debian", RegistryTransport: egress.New(true).HTTPClient(0).Transport})
+	a.log = slog.New(slog.DiscardHandler)
+	a.kube, err = newKubeClient(&rest.Config{Host: api.URL}, "test")
+	require.NoError(t, err)
+
+	_, err = a.Create(t.Context(), sandbox.Spec{Image: public.RegistryStr() + "/private/tool:1"})
+	require.ErrorContains(t, err, "is public")
+	require.Empty(t, pods)
+
+	_, err = a.Create(t.Context(), sandbox.Spec{Image: public.String()})
+	require.ErrorContains(t, err, "failed to create the sandbox pod")
+	digest, err := empty.Image.Digest()
+	require.NoError(t, err)
+	require.Len(t, pods, 1)
+	require.Equal(t, public.Digest(digest.String()).Name(), pods[0].Spec.Containers[0].Image)
 }
 
 // BuildKit resolves tags, indexes and variables by its own rules and with the registry credentials, so it must only get the manifests that were vetted

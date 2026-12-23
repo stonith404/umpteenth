@@ -52,8 +52,22 @@ func (a *Adapter) create(ctx context.Context, spec sandbox.Spec) (sandbox.Sandbo
 		if err := sandbox.CheckRegistrySource(spec.Image, a.cfg.Registry, spec.JobID, a.cfg.DefaultImage); err != nil {
 			return nil, err
 		}
-		if err := a.checkRegistry(ctx, spec.Image); err != nil {
+
+		// Nodes also run what they have cached or can pull with credentials of their own, and read sha256:… as the ID of a cached image, so any image but the job's own must be one that everyone can read
+		// The digest is the one of the index if there is one, so the node still picks its platform
+		ref, err := a.parseRef(spec.Image)
+		if err != nil {
 			return nil, err
+		}
+		if !a.inRegistry(ref) {
+			desc, ok, err := a.head(ctx, ref)
+			if err != nil {
+				return nil, fmt.Errorf("cannot confirm that image %s is public: %w", spec.Image, err)
+			}
+			if !ok {
+				return nil, fmt.Errorf("%w: image %s", sandbox.ErrNotFound, spec.Image)
+			}
+			spec.Image = ref.Context().Digest(desc.Digest.String()).Name()
 		}
 	}
 	if spec.AgentUser == "" {

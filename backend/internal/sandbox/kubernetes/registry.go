@@ -48,22 +48,6 @@ func (a *Adapter) inRegistry(ref name.Reference) bool {
 	return sandbox.InRegistry(ref.Name(), a.cfg.Registry)
 }
 
-// checkRegistry refuses an image whose registry is on a network Umpteenth itself may not reach, unless it is the configured one
-func (a *Adapter) checkRegistry(ctx context.Context, image string) error {
-	ref, err := a.parseRef(image)
-	if err != nil {
-		return err
-	}
-	if a.inRegistry(ref) {
-		return nil
-	}
-	err = a.cfg.CheckURL(ctx, "image", "https://"+ref.Context().RegistryStr())
-	if err != nil {
-		return fmt.Errorf("image %s is on a registry Umpteenth may not reach: %w", image, err)
-	}
-	return nil
-}
-
 // remoteOptions authenticate against the configured registry and go anonymously everywhere else
 // Every other registry is reached through the registry transport, since a Dockerfile names it and could point it, or a redirect or token realm it returns, at a private network
 func (a *Adapter) remoteOptions(ctx context.Context, ref name.Reference) []remote.Option {
