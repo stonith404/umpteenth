@@ -8634,9 +8634,9 @@
 						"in": "query",
 						"name": "limit",
 						"schema": {
-							"default": 500,
-							"format": "int64",
-							"maximum": 2000,
+							"default": 200,
+							"format": "int32",
+							"maximum": 200,
 							"minimum": 1,
 							"type": "integer"
 						}

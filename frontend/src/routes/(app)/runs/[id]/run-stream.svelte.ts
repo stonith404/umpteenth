@@ -3,7 +3,7 @@ import RunService from '#lib/services/run-service.js';
 import { payloadOf, type ToolCallPayload } from './timeline-model';
 
 // Persisted events are fetched in pages of this size before the live stream takes over
-const EVENTS_PAGE_SIZE = 2000;
+const EVENTS_PAGE_SIZE = 200;
 // A stream the server refused is retried with a doubling delay, so an outage or an expired session isn't hammered every few seconds
 const RECONNECT_BASE_MS = 3000;
 const RECONNECT_MAX_MS = 60_000;

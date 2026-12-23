@@ -57,8 +57,8 @@ const (
 	streamPoll      = 2 * time.Second
 	streamKeepalive = 20 * time.Second
 	streamAuthCheck = 10 * time.Second
-	// streamPageSize is how many persisted events one database read loads while catching a stream up
-	streamPageSize = 1000
+	// streamPageSize is how many persisted events, of up to 16 KiB each, one database read loads into memory while catching a stream up
+	streamPageSize = 100
 	// maxStreamsPerPerson is how many streams one person has open on a replica, since each one keeps polling the database
 	// A browser tab opens two at most, so this leaves room for 25 tabs
 	maxStreamsPerPerson = 50

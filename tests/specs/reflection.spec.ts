@@ -21,7 +21,7 @@ async function createLearningJob(request: APIRequestContext, name: string, selfI
 
 // The tool results of a run, keyed by tool name
 async function toolResults(request: APIRequestContext, runId: string) {
-	const events = (await (await request.get(`/api/runs/${runId}/events?limit=500`)).json()) as {
+	const events = (await (await request.get(`/api/runs/${runId}/events`)).json()) as {
 		type: string;
 		payload: { name?: string; content?: string };
 	}[];

@@ -139,7 +139,7 @@ curl -H "Authorization: Bearer $UMPTEENTH_API_TOKEN" \
 
 `GET /api/runs/<run ID>/events` returns the run's timeline as a JSON array, oldest first.
 Each event has a sequence number `seq` and a `payload` whose shape depends on its `type`.
-The route returns up to `limit` events (500 by default, 2,000 at most) after the sequence number in `after`, so pass the last `seq` you got to read the next batch.
+The route returns up to `limit` events (200 by default and at most) after the sequence number in `after`, so pass the last `seq` you got to read the next batch.
 
 `GET /api/runs/<run ID>/stream` sends the same timeline as server-sent events: it replays the stored events, then follows the run live.
 

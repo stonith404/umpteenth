@@ -243,7 +243,7 @@ type EventDto struct {
 type listEventsInput struct {
 	ID    string `path:"id"`
 	After int64  `query:"after" doc:"Return events with a sequence number greater than this"`
-	Limit int64  `query:"limit" default:"500" minimum:"1" maximum:"2000"`
+	Limit int32  `query:"limit" default:"200" minimum:"1" maximum:"200"`
 }
 
 type listEventsOutput struct {
@@ -263,8 +263,8 @@ func (m *Module) listEvents(ctx context.Context, in *listEventsInput) (*listEven
 	return &listEventsOutput{Body: evs}, nil
 }
 
-func (m *Module) loadEvents(ctx context.Context, runID string, after, limit int64) ([]EventDto, error) {
-	rows, err := m.queries.ListRunEvents(ctx, runsdb.ListRunEventsParams{RunID: runID, AfterSeq: after, MaxRows: int32(min(limit, 5000))}) // #nosec G115 -- clamped to 5000
+func (m *Module) loadEvents(ctx context.Context, runID string, after int64, limit int32) ([]EventDto, error) {
+	rows, err := m.queries.ListRunEvents(ctx, runsdb.ListRunEventsParams{RunID: runID, AfterSeq: after, MaxRows: limit})
 	if err != nil {
 		return nil, fmt.Errorf("failed to load events: %w", err)
 	}
