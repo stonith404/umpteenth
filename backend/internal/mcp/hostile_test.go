@@ -228,3 +228,33 @@ func TestServersThatFloodRequestsAreCutOff(t *testing.T) {
 		require.ErrorContains(t, err, errTooManyRequests.Error())
 	})
 }
+
+func TestErrorsLeaveOutTheServerURL(t *testing.T) {
+	hangUp := func(w http.ResponseWriter, _ *http.Request, _ rpcRequest) {
+		conn, _, err := w.(http.Hijacker).Hijack()
+		if err == nil {
+			_ = conn.Close()
+		}
+	}
+
+	// The URL can hold an API key, and the text of these errors reaches the sandbox
+	s := hostileHTTP(t, hangUp)
+	_, _, err := s.Call(t.Context(), "t", nil)
+	require.ErrorIs(t, err, io.EOF)
+	require.NotContains(t, err.Error(), "secret-key")
+	_, err = s.Tools(t.Context(), &ToolBudget{})
+	require.Error(t, err)
+	require.NotContains(t, err.Error(), "secret-key")
+	_, err = NewManager(egress.New(true)).Connect(t.Context(), ServerConfig{Name: "down", Transport: TransportHTTP, URL: "http://127.0.0.1:1/mcp?apiKey=secret-key"}, nil)
+	require.ErrorContains(t, err, "connection refused")
+	require.NotContains(t, err.Error(), "secret-key")
+
+	// A stream that can't be resumed reports its request as text only
+	s = hostileHTTP(t, func(w http.ResponseWriter, _ *http.Request, _ rpcRequest) {
+		w.Header().Set("Content-Type", "text/event-stream")
+		_, _ = fmt.Fprintf(w, "id: 1\nretry: 1\ndata:\n\n")
+	})
+	_, _, err = s.Call(t.Context(), "t", nil)
+	require.Error(t, err)
+	require.NotContains(t, err.Error(), "secret-key")
+}

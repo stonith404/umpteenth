@@ -6,6 +6,7 @@ import (
 	"io"
 	"mime"
 	"net/http"
+	"regexp"
 	"sync"
 	"sync/atomic"
 
@@ -114,3 +115,12 @@ func (c *boundedConnection) Write(ctx context.Context, msg jsonrpc.Message) erro
 	}
 	return c.Connection.Write(ctx, msg)
 }
+
+// requestURL matches how net/http names the request in front of an error, which the SDK often only passes on as text
+var requestURL = regexp.MustCompile(`(?:parse|Get|Post|Delete) "(?:[^"\\]|\\.)*": `)
+
+// withoutURL leaves request URLs out of an error's text, since they can carry an API key and sandboxes get to read the errors of MCP servers
+type withoutURL struct{ error }
+
+func (e withoutURL) Error() string { return requestURL.ReplaceAllString(e.error.Error(), "") }
+func (e withoutURL) Unwrap() error { return e.error }

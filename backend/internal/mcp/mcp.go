@@ -129,7 +129,7 @@ func (m *Manager) connectHTTP(ctx context.Context, cfg ServerConfig) (*Session, 
 			if recorder.sawUnauthorized() && !errors.Is(err, ErrLoginExpired) {
 				return nil, fmt.Errorf("failed to connect to %s: %w", cfg.Name, ErrUnauthorized)
 			}
-			return nil, fmt.Errorf("failed to connect to %s: %w", cfg.Name, err)
+			return nil, fmt.Errorf("failed to connect to %s: %w", cfg.Name, withoutURL{err})
 		}
 		cs = legacy
 	}
@@ -208,7 +208,7 @@ func (s *Session) Tools(ctx context.Context, budget *ToolBudget) ([]ToolInfo, er
 	for page := 0; ; page++ {
 		res, err := s.cs.ListTools(ctx, &sdk.ListToolsParams{Cursor: cursor})
 		if err != nil {
-			return nil, fmt.Errorf("failed to list tools of %s: %w", s.cfg.Name, err)
+			return nil, fmt.Errorf("failed to list tools of %s: %w", s.cfg.Name, withoutURL{err})
 		}
 		if err := reserve(res); err != nil {
 			return nil, err
@@ -254,7 +254,7 @@ func (s *Session) Call(ctx context.Context, tool string, args json.RawMessage) (
 	}
 	res, err := s.cs.CallTool(context.WithValue(ctx, toolCall{}, true), &sdk.CallToolParams{Name: tool, Arguments: arguments})
 	if err != nil {
-		return "", true, err
+		return "", true, withoutURL{err}
 	}
 	return renderResult(res), res.IsError, nil
 }
