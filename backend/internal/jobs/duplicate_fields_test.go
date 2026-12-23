@@ -3,8 +3,10 @@
 package jobs
 
 import (
+	"strconv"
 	"testing"
 
+	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	"github.com/stonith404/umpteenth/backend/internal/apperror"
@@ -35,6 +37,22 @@ func TestCreateRejectsDuplicateInputAndOutputNames(t *testing.T) {
 		Outputs: []IOField{{Name: "title", Type: "string"}},
 	}})
 	require.NoError(t, err)
+}
+
+// The jobs list carries every spec's inputs, so one spec can't be large enough to fill the server's memory with a page of them
+func TestOversizedSpecIsRefused(t *testing.T) {
+	m, _, db := newTestModule(t)
+	wid := testutil.SeedWorkspace(t, db)
+	ctx := principal.WithPrincipal(t.Context(), principal.Principal{WorkspaceID: wid})
+	large := Spec{}
+	for i := range 5000 {
+		large.Inputs = append(large.Inputs, IOField{Name: strconv.Itoa(i)})
+	}
+
+	_, err := m.createJob(ctx, wid, nil, jobFields{Name: "n", Instruction: "i", Spec: &large})
+	assert.True(t, apperror.IsCode(err, apperror.CodeValidationFailed), "%v", err)
+	_, err = m.update(ctx, &updateInput{ID: testutil.SeedJob(t, db, wid, ConcurrencySkip), Body: jobPatch{Spec: &large}})
+	assert.True(t, apperror.IsCode(err, apperror.CodeValidationFailed), "%v", err)
 }
 
 // A patch can't bring repeated names either

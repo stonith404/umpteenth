@@ -261,8 +261,8 @@ func (m *Module) applyPatch(ctx context.Context, wid, jobID string, edit func(*j
 		return false, err
 	}
 
-	// Inputs or outputs that share a name are refused
-	err = checkFieldNames(f.Spec)
+	// A spec that is too large or uses an input or output name twice is refused
+	spec, err := encodeSpec(f.Spec)
 	if err != nil {
 		return false, err
 	}
@@ -305,14 +305,13 @@ func (m *Module) applyPatch(ctx context.Context, wid, jobID string, edit func(*j
 		}
 	}
 
-	spec, _ := json.Marshal(f.Spec)
 	limits, _ := json.Marshal(f.Limits)
 	n, err := m.queries.UpdateJob(ctx, jobsdb.UpdateJobParams{
 		WorkspaceID:         wid,
 		ID:                  jobID,
 		Name:                f.Name,
 		Instruction:         f.Instruction,
-		Spec:                string(spec),
+		Spec:                spec,
 		ModelID:             f.ModelID,
 		Effort:              f.Effort,
 		UtilityModelID:      f.UtilityModelID,

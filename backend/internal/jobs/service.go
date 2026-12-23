@@ -550,8 +550,12 @@ func normalizeDomains(in []string) ([]string, error) {
 	return out, nil
 }
 
-// checkFieldNames rejects inputs or outputs that share a name, since runs pass their values by name and the job page lists them by it
-func checkFieldNames(s *Spec) error {
+// maxSpecBytes is far above what the compile step writes, and keeps a page of the jobs list, which carries the inputs of up to 100 specs, at a few MB
+const maxSpecBytes = 64 << 10
+
+// encodeSpec returns a spec as it is stored
+// It rejects inputs or outputs that share a name, since runs pass their values by name and the job page lists them by it
+func encodeSpec(s *Spec) (string, error) {
 	for _, list := range []struct {
 		field  string
 		fields []IOField
@@ -559,12 +563,16 @@ func checkFieldNames(s *Spec) error {
 		seen := make(map[string]bool, len(list.fields))
 		for _, f := range list.fields {
 			if seen[f.Name] {
-				return apperror.InvalidField(list.field, "duplicate", fmt.Sprintf("has more than one field named %q", f.Name))
+				return "", apperror.InvalidField(list.field, "duplicate", fmt.Sprintf("has more than one field named %q", f.Name))
 			}
 			seen[f.Name] = true
 		}
 	}
-	return nil
+	raw, _ := json.Marshal(s)
+	if len(raw) > maxSpecBytes {
+		return "", apperror.InvalidField("spec", "too_large", fmt.Sprintf("may take up at most %d KiB", maxSpecBytes>>10))
+	}
+	return string(raw), nil
 }
 
 // roleModel is the model a role runs on and its reasoning effort level
@@ -714,7 +722,7 @@ func (m *Module) createJob(ctx context.Context, workspaceID string, userID *stri
 	if err != nil {
 		return jobsdb.Job{}, err
 	}
-	err = checkFieldNames(f.Spec)
+	spec, err := encodeSpec(f.Spec)
 	if err != nil {
 		return jobsdb.Job{}, err
 	}
@@ -736,7 +744,6 @@ func (m *Module) createJob(ctx context.Context, workspaceID string, userID *stri
 	if err != nil {
 		return jobsdb.Job{}, err
 	}
-	spec, _ := json.Marshal(f.Spec)
 	limits, _ := json.Marshal(f.Limits)
 	id := database.NewID()
 	err = m.queries.CreateJob(ctx, jobsdb.CreateJobParams{
@@ -744,7 +751,7 @@ func (m *Module) createJob(ctx context.Context, workspaceID string, userID *stri
 		WorkspaceID:         workspaceID,
 		Name:                f.Name,
 		Instruction:         f.Instruction,
-		Spec:                string(spec),
+		Spec:                spec,
 		ModelID:             f.ModelID,
 		Effort:              f.Effort,
 		UtilityModelID:      f.UtilityModelID,
