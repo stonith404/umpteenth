@@ -5,6 +5,7 @@ package runner_test
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"io/fs"
 	"strings"
@@ -333,6 +334,31 @@ func TestToolkitScriptsBecomeToolsAndCandidatesAreKept(t *testing.T) {
 }
 
 // onBash answers the agent's bash commands with a handler
+type wordyImages struct{}
+
+func (wordyImages) ResolveImage(context.Context, runner.JobConfig, func()) (string, string, error) {
+	return "", "", errors.New(strings.Repeat("e", 1<<20))
+}
+
+func TestLongSummariesAndErrorsAreCut(t *testing.T) {
+	// The runs list reads both for every row of a page
+	h := newHarness(t)
+	long := strings.Repeat("s", 1<<20) + "### For the owner"
+	h.provider.Enqueue(fake.ScriptedResponse{ToolCalls: []fake.ScriptedToolCall{{Name: "finish", Args: map[string]any{"status": "success", "summary": long}}}})
+	id := h.seedRun(t, runner.StatusQueued)
+	require.NoError(t, h.runner.Execute(context.Background(), id))
+	_, _, summary, _, _ := h.run(t, id)
+	require.Less(t, len(summary), 17<<10)
+	require.True(t, strings.HasSuffix(summary, "### For the owner"), "the notes for the owner come last")
+
+	h = newHarnessWithImages(t, wordyImages{})
+	id = h.seedRun(t, runner.StatusQueued)
+	require.NoError(t, h.runner.Execute(context.Background(), id))
+	_, errMsg, _, _, _ := h.run(t, id)
+	require.Contains(t, errMsg, "eee")
+	require.Less(t, len(errMsg), 5000)
+}
+
 func (h *harness) onBash(handler sandboxfake.Handler) {
 	h.adapter.OnFunc(func(cmd []string) bool { return len(cmd) > 0 && cmd[0] == "bash" }, handler)
 }

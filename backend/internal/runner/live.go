@@ -152,6 +152,8 @@ const (
 	maxSummary     = 16 << 10
 	maxFailure     = 2000
 	maxHandover    = 2000
+	// maxError leaves room for a failure already cut to maxFailure and the text around it
+	maxError = 2 * maxFailure
 	// maxBrokerRequests bounds the broker requests a run has in flight at once, since each one can hold a request body and a state value in the control plane's memory
 	maxBrokerRequests = 8
 	// maxWaitingBrokerRequests bounds the broker requests that wait for one of those slots, since each one holds a connection and a goroutine meanwhile

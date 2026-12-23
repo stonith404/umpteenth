@@ -677,6 +677,10 @@ func (r *Runner) finish(ctx context.Context, run Run, final Final) {
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second)
 	defer cancel()
 
+	// The runs list returns both texts for every run of a page, and a model or server can write megabytes into them
+	final.Summary, _ = agent.Truncate(final.Summary, maxSummary/2, maxSummary/2)
+	final.Error, _ = agent.Truncate(final.Error, maxError, 0)
+
 	ok, err := r.d.Runs.Finish(ctx, run.ID, final)
 	if err != nil {
 		slog.ErrorContext(ctx, "Failed to record run result", slog.String("run", run.ID), slog.Any("error", err))

@@ -80,6 +80,7 @@ For a quicker answer, hover a finished run's duration in the runs list or on its
 
 The **Outputs** tab collects what the run produced.
 Its **Summary** card holds the Markdown summary the agent wrote, or the one a main script set with `ump summary`, and its **Outputs** card the structured values the run reported, such as a count or a URL.
+A summary longer than 16 KiB loses its middle.
 **Artifacts** lists the files the run wrote to `/ump/outputs`, each with a download link.
 Umpteenth collects up to 50 MiB of them per run, from failed runs too.
 The tab also shows the **Input** the run got in `/ump/input.json`, such as a webhook body, and any **Run instructions** given through **Run now** or the API.
