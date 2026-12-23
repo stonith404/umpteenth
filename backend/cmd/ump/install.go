@@ -19,6 +19,7 @@ const (
 	// runDir holds the exec shim's pid files; it lives outside /ump so the agent user cannot swap it out
 	runDir        = "/run/ump"
 	agentUID      = 1000
+	mcpUID        = 1001
 	sshConfigPath = "/etc/ssh/ssh_config.d/ump.conf"
 	sshConfig     = "# Written by Umpteenth: SSH connections leave the sandbox through the egress proxy\nHost *\n  ProxyCommand " + umpBinaryPath + " connect %h %p\n"
 )

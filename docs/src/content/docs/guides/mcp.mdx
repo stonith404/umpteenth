@@ -20,6 +20,7 @@ Servers on your LAN work as well, unless you set `network.allow_private_targets`
 
 A **stdio** server is a command such as `npx -y <package>` or `uvx <package>`.
 Umpteenth starts it inside each run's sandbox as a separate user, `mcp`, so the agent can't read its environment, and stops it when the run ends.
+The server doesn't find commands in `PATH` folders the agent can write to, such as `/go/bin` in the `golang` images, so give the full path of a command that is installed in one.
 
 Pick HTTP if a service offers both, since its credentials then stay on the host.
 

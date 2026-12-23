@@ -223,6 +223,21 @@ func TestTerminateGroupRejectsDangerousGroups(t *testing.T) {
 	assert.Error(t, terminateGroup(-5, time.Millisecond))
 }
 
+func TestTrustedPathLeavesOutFoldersTheAgentCanWriteTo(t *testing.T) {
+	if os.Getuid() == agentUID {
+		t.Skip("every folder this test creates would belong to the agent")
+	}
+	root, err := filepath.EvalSymlinks(t.TempDir())
+	require.NoError(t, err)
+	safe, open, below, link := filepath.Join(root, "safe"), filepath.Join(root, "open"), filepath.Join(root, "open/below"), filepath.Join(root, "link")
+	require.NoError(t, os.Mkdir(safe, 0o755))     // #nosec G301 -- a folder of a PATH
+	require.NoError(t, os.MkdirAll(below, 0o755)) // #nosec G301 -- a folder of a PATH
+	require.NoError(t, os.Chmod(open, 0o777))     // #nosec G302 -- the folder the agent can write to
+	require.NoError(t, os.Symlink(safe, link))
+
+	assert.Equal(t, safe+":"+safe, trustedPath(strings.Join([]string{open, below, "", ".", filepath.Join(root, "missing"), safe, link}, ":")))
+}
+
 func TestReadOOMKills(t *testing.T) {
 	dir := t.TempDir()
 	events := filepath.Join(dir, "memory.events")

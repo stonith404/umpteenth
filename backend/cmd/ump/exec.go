@@ -186,6 +186,37 @@ func commandEnv(opts shimOptions) []string {
 	return list
 }
 
+// trustedPath drops the folders of a PATH the agent could put a command of its own into, and resolves links so it can't point one elsewhere later
+func trustedPath(path string) string {
+	var trusted []string
+	for _, dir := range filepath.SplitList(path) {
+		dir, err := filepath.EvalSymlinks(dir)
+		if err == nil && filepath.IsAbs(dir) && !agentControls(dir) {
+			trusted = append(trusted, dir)
+		}
+	}
+	return strings.Join(trusted, string(filepath.ListSeparator))
+}
+
+// agentControls reports whether the agent may write to a path or replace it or a directory above it
+func agentControls(path string) bool {
+	for p := path; ; p = filepath.Dir(p) {
+		info, err := os.Lstat(p) // #nosec G703 -- only looks at who may write to the path
+		if err != nil {
+			return true
+		}
+		// Nobody can replace what belongs to someone else in a sticky directory such as /tmp
+		perm := info.Mode().Perm()
+		open := perm&0o002 != 0 && (p == path || info.Mode()&fs.ModeSticky == 0)
+		if st, ok := info.Sys().(*syscall.Stat_t); !ok || st.Uid == agentUID || (st.Gid == agentUID && perm&0o020 != 0) || open {
+			return true
+		}
+		if p == "/" {
+			return false
+		}
+	}
+}
+
 // passwdFile lists the image's users; tests point it elsewhere
 var passwdFile = "/etc/passwd"
 
@@ -214,6 +245,20 @@ func shim(opts shimOptions, stdin io.Reader, stdout, stderr io.Writer) int {
 
 	// Remember the OOM kill counter so a later SIGKILL can be attributed to the memory limit
 	oomBefore, oomKnown := readOOMKills()
+
+	// An MCP server gets credentials the agent must not see, so neither its command nor what that starts may come from a folder the agent can write to
+	uid := os.Getuid()
+	if opts.User != nil {
+		uid = int(opts.User.Uid)
+	}
+	if uid == mcpUID {
+		path := os.Getenv("PATH")
+		if value, ok := opts.Env["PATH"]; ok {
+			path = value
+			delete(opts.Env, "PATH")
+		}
+		_ = os.Setenv("PATH", trustedPath(path))
+	}
 
 	// Start the command as the leader of a new process group, which is what kill mode signals
 	// #nosec G204 -- running the caller's command is the purpose of the exec shim

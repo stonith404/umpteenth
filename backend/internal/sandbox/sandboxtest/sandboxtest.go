@@ -174,6 +174,14 @@ func (s *suite) testUsers(t *testing.T, sb sandbox.Sandbox) {
 	assert.Equal(t, "1000", strings.TrimSpace(s.mustSh(t, sb, "id -u")))
 	assert.Equal(t, "0", strings.TrimSpace(s.mustShReq(t, sb, sandbox.ExecRequest{Cmd: []string{"id", "-u"}, User: sandbox.UserRoot})))
 	assert.Equal(t, "1001", strings.TrimSpace(s.mustShReq(t, sb, sandbox.ExecRequest{Cmd: []string{"id", "-u"}, User: sandbox.UserMCP})))
+
+	// The MCP user never runs a command the agent planted on the PATH, neither directly nor through what it starts
+	s.mustSh(t, sb, `mkdir -p /workspace/planted && printf '#!/bin/sh\necho planted\n' > /workspace/planted/id && chmod 755 /workspace/planted/id`)
+	path := map[string]string{"PATH": "/workspace/planted:/usr/local/bin:/usr/bin:/bin"}
+	assert.Equal(t, "planted", strings.TrimSpace(s.mustShReq(t, sb, sandbox.ExecRequest{Cmd: []string{"sh", "-c", "id -u"}, Env: path})))
+	for _, cmd := range [][]string{{"id", "-u"}, {"sh", "-c", "id -u"}} {
+		assert.Equal(t, "1001", strings.TrimSpace(s.mustShReq(t, sb, sandbox.ExecRequest{Cmd: cmd, Env: path, User: sandbox.UserMCP})))
+	}
 }
 
 func (s *suite) testTimeout(t *testing.T, sb sandbox.Sandbox) {
