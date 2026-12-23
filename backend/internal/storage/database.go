@@ -1,7 +1,6 @@
 package storage
 
 import (
-	"bytes"
 	"context"
 	"fmt"
 	"io"
@@ -35,14 +34,47 @@ func (s *databaseStorage) Save(ctx context.Context, key string, data io.Reader) 
 }
 
 func (s *databaseStorage) Open(ctx context.Context, key string) (io.ReadCloser, int64, error) {
-	var data []byte
-	err := s.db.QueryRowContext(ctx, "SELECT data FROM blobs WHERE key = $1", cleanKey(key)).Scan(&data)
+	r := &blobReader{ctx: ctx, db: s.db, key: cleanKey(key)}
+	err := s.db.QueryRowContext(ctx, "SELECT size FROM blobs WHERE key = $1", r.key).Scan(&r.size)
 	if database.IsNotFound(err) {
 		return nil, 0, ErrNotExist
 	} else if err != nil {
 		return nil, 0, fmt.Errorf("failed to load blob: %w", err)
 	}
-	return io.NopCloser(bytes.NewReader(data)), int64(len(data)), nil
+	return io.NopCloser(r), r.size, nil
+}
+
+// blobChunk is how much of a blob its reader holds in memory
+const blobChunk = 1 << 20
+
+// blobReader loads a blob piece by piece, since someone who downloads slowly would otherwise keep all of it in memory for as long as they like
+type blobReader struct {
+	ctx          context.Context
+	db           *database.DB
+	key          string
+	offset, size int64
+	chunk        []byte
+}
+
+func (r *blobReader) Read(p []byte) (int, error) {
+	if len(r.chunk) == 0 {
+		if r.offset == r.size {
+			return 0, io.EOF
+		}
+		// Nothing past the announced size is read, since the blob may have been replaced by a longer one meanwhile
+		err := r.db.QueryRowContext(r.ctx, "SELECT substr(data, CAST($2 AS INTEGER), CAST($3 AS INTEGER)) FROM blobs WHERE key = $1", r.key, r.offset+1, min(blobChunk, r.size-r.offset)).Scan(&r.chunk)
+		if err != nil {
+			return 0, fmt.Errorf("failed to read blob: %w", err)
+		}
+		// The blob was replaced by a shorter one meanwhile
+		if len(r.chunk) == 0 {
+			return 0, io.ErrUnexpectedEOF
+		}
+		r.offset += int64(len(r.chunk))
+	}
+	n := copy(p, r.chunk)
+	r.chunk = r.chunk[n:]
+	return n, nil
 }
 
 func (s *databaseStorage) DeleteAll(ctx context.Context, prefix string) error {
