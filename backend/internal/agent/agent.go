@@ -11,6 +11,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 	"unicode/utf8"
 
@@ -106,6 +107,10 @@ type Outcome struct {
 	ToolTime time.Duration
 	Messages []llm.Message
 }
+
+// maxTurnResultBytes caps the tool results one turn adds to the conversation, more than any context window holds
+// Many read-only calls run at once and the conversation is encoded again for every model call, so results that are fine on their own could take gigabytes together
+const maxTurnResultBytes = 4 << 20
 
 const nudgeMessage = "You ended your turn without calling a tool. The run only ends when you call the `finish` tool. If the job is done, call `finish` now with the status, a summary and any outputs; otherwise continue working."
 
@@ -306,6 +311,7 @@ func contextStatus(ctx context.Context, fallback Status) Status {
 func runTools(ctx context.Context, tools map[string]Tool, calls []llm.ToolCall, obs Observer) ([]llm.Part, *Finish, time.Duration) {
 	start := time.Now()
 	results := make([]Result, len(calls))
+	var resultBytes atomic.Int64
 
 	for i := 0; i < len(calls); {
 		// Group a run of consecutive read-only calls, and run everything else alone
@@ -319,7 +325,7 @@ func runTools(ctx context.Context, tools map[string]Tool, calls []llm.ToolCall, 
 		var wg sync.WaitGroup
 		for k := i; k < j; k++ {
 			wg.Go(func() {
-				results[k] = runTool(ctx, tools, calls[k], obs)
+				results[k] = runTool(ctx, tools, calls[k], &resultBytes, obs)
 			})
 		}
 		wg.Wait()
@@ -342,7 +348,8 @@ func isReadOnly(tools map[string]Tool, call llm.ToolCall) bool {
 	return ok && t.ReadOnly()
 }
 
-func runTool(ctx context.Context, tools map[string]Tool, call llm.ToolCall, obs Observer) Result {
+// runTool runs one call, whose result only counts toward resultBytes when the turn still has room for it
+func runTool(ctx context.Context, tools map[string]Tool, call llm.ToolCall, resultBytes *atomic.Int64, obs Observer) Result {
 	obs.OnToolStart(call)
 	start := time.Now()
 
@@ -355,6 +362,12 @@ func runTool(ctx context.Context, tools map[string]Tool, call llm.ToolCall, obs 
 		res = Errorf("The arguments for %s are not valid JSON.", call.Name)
 	default:
 		res = safeRun(ctx, tool, call)
+	}
+
+	// A result that doesn't fit is replaced rather than cut, so the model never mistakes a part for the whole
+	if size := int64(len(res.Content)); resultBytes.Add(size) > maxTurnResultBytes {
+		resultBytes.Add(-size)
+		res.Content, res.IsError = fmt.Sprintf("The call ran, but its result of %d bytes was left out, because the results of one turn may add at most %d bytes to the conversation. Read less at once or make fewer calls in one turn.", size, maxTurnResultBytes), true
 	}
 
 	obs.OnToolEnd(call, res, time.Since(start))

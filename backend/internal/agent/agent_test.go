@@ -180,6 +180,40 @@ func TestReadOnlyToolsRunInParallelAndResultsKeepOrder(t *testing.T) {
 	}
 }
 
+type largeTool struct{}
+
+func (largeTool) Def() llm.ToolDef { return llm.ToolDef{Name: "large"} }
+func (largeTool) ReadOnly() bool   { return true }
+func (largeTool) Run(context.Context, llm.ToolCall) Result {
+	return Result{Content: strings.Repeat("x", 1<<20)}
+}
+
+func TestResultsOfOneTurnAreBoundedTogether(t *testing.T) {
+	calls := make([]fake.ScriptedToolCall, 32)
+	for i := range calls {
+		calls[i] = fake.ScriptedToolCall{Name: "large"}
+	}
+	p := fake.New()
+	p.Enqueue(
+		fake.ScriptedResponse{ToolCalls: calls},
+		fake.ScriptedResponse{ToolCalls: []fake.ScriptedToolCall{{Name: "finish", Args: map[string]any{"status": "success", "summary": "s"}}}},
+	)
+
+	out := Run(context.Background(), Config{Provider: p, Model: "m", Tools: []Tool{largeTool{}, FinishTool()}, Observer: nopObserver{}}, userMsg("go"))
+	require.Equal(t, StatusSucceeded, out.Status, out.Reason)
+
+	// Every call is answered, but only as many results as fit are kept, and those are whole
+	whole := 0
+	for _, part := range out.Messages[2].Parts {
+		if !part.ToolResult.IsError {
+			require.Len(t, part.ToolResult.Content, 1<<20)
+			whole++
+		}
+	}
+	require.Len(t, out.Messages[2].Parts, 32)
+	require.Equal(t, 4, whole)
+}
+
 func TestTooManyToolCallsFailTheRun(t *testing.T) {
 	reader := &slowTool{name: "reader", readOnly: true}
 	calls := make([]fake.ScriptedToolCall, llm.MaxToolCalls+1)
