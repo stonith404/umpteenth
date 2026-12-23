@@ -579,3 +579,29 @@ func TestStreamStopsAtTheToolCallLimit(t *testing.T) {
 	require.ErrorIs(t, err, llm.ErrTooManyToolCalls)
 	assert.Equal(t, llm.MaxToolCalls, announced, "calls past the limit are not announced")
 }
+
+func TestStreamLimitsApplyToTheOpeningMessage(t *testing.T) {
+	// The API opens with an empty message, but a compatible server can put a whole answer into it
+	tests := map[string]struct {
+		content string
+		err     error
+	}{
+		"text":       {`{"type":"text","text":"` + strings.Repeat("x", llm.MaxAnswerBytes) + `"}`, llm.ErrAnswerTooLarge},
+		"tool calls": {strings.Repeat(`{"type":"tool_use","id":"t","name":"read_file","input":{}},`, llm.MaxToolCalls) + `{"type":"tool_use","id":"t","name":"read_file","input":{}}`, llm.ErrTooManyToolCalls},
+	}
+	for name, tt := range tests {
+		t.Run(name, func(t *testing.T) {
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				w.Header().Set("Content-Type", "text/event-stream; charset=utf-8")
+				_, _ = io.WriteString(w, "event: message_start\ndata: {\"type\": \"message_start\", \"message\": {\"id\": \"m\", \"type\": \"message\", \"role\": \"assistant\", \"model\": \"claude-opus-5-5\", \"content\": ["+tt.content+"], \"usage\": {\"input_tokens\": 1, \"output_tokens\": 1}}}\n\n")
+				_, _ = io.WriteString(w, "event: message_delta\ndata: {\"type\": \"message_delta\", \"delta\": {\"stop_reason\": \"end_turn\"}, \"usage\": {\"output_tokens\": 1}}\n\n")
+			}))
+			t.Cleanup(srv.Close)
+			p, err := New(llm.Config{APIKey: "test-key", BaseURL: srv.URL})
+			require.NoError(t, err)
+
+			_, err = p.Stream(context.Background(), llm.Request{Model: "claude-opus-5-5", Messages: []llm.Message{userText("Hi")}}, nil)
+			require.ErrorIs(t, err, tt.err)
+		})
+	}
+}

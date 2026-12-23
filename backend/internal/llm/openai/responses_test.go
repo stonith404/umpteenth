@@ -9,6 +9,7 @@ import (
 	"net/http/httptest"
 	"net/url"
 	"os"
+	"strings"
 	"sync"
 	"testing"
 
@@ -166,4 +167,22 @@ func TestOpenAIAPIStreamEndings(t *testing.T) {
 		_, err := p.Stream(context.Background(), llm.Request{Model: "gpt-5.4-mini", Messages: []llm.Message{userText("Hi")}}, nil)
 		require.ErrorIs(t, err, llm.ErrIncompleteStream)
 	})
+}
+
+func TestOpenAIAPILimitsApplyToTheFinalEvent(t *testing.T) {
+	// The whole answer arrives in the last event, without any fragments before it
+	tests := map[string]struct {
+		output string
+		err    error
+	}{
+		"text":       {`{"type":"message","content":[{"type":"output_text","text":"` + strings.Repeat("x", llm.MaxAnswerBytes) + `"}]}`, llm.ErrAnswerTooLarge},
+		"tool calls": {strings.Repeat(`{"type":"function_call","call_id":"c","name":"read_file","arguments":"{}"},`, llm.MaxToolCalls) + `{"type":"function_call","call_id":"c","name":"read_file","arguments":"{}"}`, llm.ErrTooManyToolCalls},
+	}
+	for name, tt := range tests {
+		t.Run(name, func(t *testing.T) {
+			_, p := newOpenAIAPI(t, `data: {"type":"response.completed","response":{"status":"completed","output":[`+tt.output+`]}}`+"\n\n")
+			_, err := p.Stream(context.Background(), llm.Request{Model: "gpt-5.4-mini", Messages: []llm.Message{userText("Hi")}}, nil)
+			require.ErrorIs(t, err, tt.err)
+		})
+	}
 }

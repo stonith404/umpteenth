@@ -66,6 +66,21 @@ func (p *Provider) streamResponses(ctx context.Context, req llm.Request, onDelta
 	if final == nil {
 		return nil, fmt.Errorf("openai: %w", llm.ErrIncompleteStream)
 	}
+
+	// The final event carries the complete answer, which a server may never have streamed before, so the limits apply to it on its own
+	size, calls = 0, 0
+	for _, item := range final.Output {
+		size += len(item.RawJSON())
+		if item.Type == "function_call" {
+			calls++
+		}
+	}
+	if size > llm.MaxAnswerBytes {
+		return nil, fmt.Errorf("openai: %w", llm.ErrAnswerTooLarge)
+	}
+	if calls > llm.MaxToolCalls {
+		return nil, fmt.Errorf("openai: %w", llm.ErrTooManyToolCalls)
+	}
 	return responseFrom(final), nil
 }
 

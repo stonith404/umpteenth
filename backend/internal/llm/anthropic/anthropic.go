@@ -70,9 +70,14 @@ func (p *Provider) Stream(ctx context.Context, req llm.Request, onDelta func(llm
 		// Every tool call becomes a live event and a goroutine, so the answer also stops at more calls than any model makes
 		if event.Type == "content_block_start" && event.ContentBlock.Type == "tool_use" {
 			calls++
-			if calls > llm.MaxToolCalls {
-				return nil, fmt.Errorf("anthropic: %w", llm.ErrTooManyToolCalls)
+		}
+		for _, block := range event.Message.Content {
+			if block.Type == "tool_use" {
+				calls++
 			}
+		}
+		if calls > llm.MaxToolCalls {
+			return nil, fmt.Errorf("anthropic: %w", llm.ErrTooManyToolCalls)
 		}
 		err := msg.Accumulate(event)
 		if err != nil {
@@ -104,9 +109,12 @@ func (p *Provider) Stream(ctx context.Context, req llm.Request, onDelta func(llm
 	}, nil
 }
 
-// answerBytes is how many bytes an event adds to the answer's content blocks
+// answerBytes is how many bytes an event adds to the answer
 func answerBytes(event anthropic.MessageStreamEventUnion) int {
 	switch event.Type {
+	// The API starts with an empty message, but the SDK keeps whatever content a server puts into it
+	case "message_start":
+		return len(event.Message.RawJSON())
 	case "content_block_start":
 		return len(event.ContentBlock.RawJSON())
 	case "content_block_delta":
