@@ -101,6 +101,16 @@ func TestCreateStoresTheSkill(t *testing.T) {
 	require.Len(t, all, 1)
 }
 
+func TestListLeavesTheFilesOut(t *testing.T) {
+	h := newHarness(t)
+	h.create(t, skillZip(t, "demo", "Says hello"))
+	out, err := h.m.list(h.ctx, &listInput{})
+	require.NoError(t, err)
+	require.Len(t, out.Body.Items, 1)
+	require.Equal(t, int64(1), out.Body.Items[0].FileCount)
+	require.Empty(t, out.Body.Items[0].Files)
+}
+
 func TestReplaceKeepsTheNameAndSwapsTheBlob(t *testing.T) {
 	h := newHarness(t)
 	s := h.create(t, skillZip(t, "demo", "First"))

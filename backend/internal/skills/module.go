@@ -132,7 +132,7 @@ type SkillDto struct {
 	Name        string      `json:"name"`
 	Description string      `json:"description"`
 	ContentHash string      `json:"contentHash"`
-	Files       []SkillFile `json:"files"`
+	Files       []SkillFile `json:"files,omitempty" doc:"The files of the skill, left out of lists"`
 	FileCount   int64       `json:"fileCount"`
 	Size        int64       `json:"size" doc:"Unpacked size in bytes"`
 	ArchiveSize int64       `json:"archiveSize" doc:"Size of the stored zip in bytes"`
@@ -144,7 +144,7 @@ type SkillDto struct {
 
 func toDto(s skillsdb.Skill, jobCount int64) SkillDto {
 	d := SkillDto{
-		ID: s.ID, Name: s.Name, Description: s.Description, ContentHash: s.ContentHash, Files: []SkillFile{}, FileCount: s.FileCount,
+		ID: s.ID, Name: s.Name, Description: s.Description, ContentHash: s.ContentHash, FileCount: s.FileCount,
 		Size: s.Size, ArchiveSize: s.ArchiveSize, JobCount: jobCount, SourceURL: s.SourceUrl, CreatedAt: s.CreatedAt, UpdatedAt: s.UpdatedAt,
 	}
 	_ = json.Unmarshal([]byte(s.Files), &d.Files)
@@ -161,8 +161,9 @@ func manifest(a *Archive) string {
 	return string(raw)
 }
 
+// listSpec leaves the files out, since their names alone can take over a megabyte per skill
 var listSpec = &listquery.Spec{
-	Select: "SELECT id, workspace_id, name, description, content_hash, files, file_count, size, archive_size, source_url, created_at, updated_at, " +
+	Select: "SELECT id, workspace_id, name, description, content_hash, file_count, size, archive_size, source_url, created_at, updated_at, " +
 		"(SELECT COUNT(*) FROM job_skills js WHERE js.skill_id = skills.id) AS job_count FROM skills",
 	From:        "FROM skills",
 	Sorts:       map[string]string{"name": "name", "size": "size", "createdAt": "created_at", "updatedAt": "updated_at"},
@@ -180,7 +181,7 @@ func (m *Module) list(ctx context.Context, in *listInput) (*httpserver.Paginated
 	items, total, err := listquery.Run(ctx, m.db, q, in.ToQuery(), func(rows *sql.Rows) (SkillDto, error) {
 		var s skillsdb.Skill
 		var jobCount int64
-		err := rows.Scan(&s.ID, &s.WorkspaceID, &s.Name, &s.Description, &s.ContentHash, &s.Files, &s.FileCount, &s.Size, &s.ArchiveSize, &s.SourceUrl, &s.CreatedAt, &s.UpdatedAt, &jobCount)
+		err := rows.Scan(&s.ID, &s.WorkspaceID, &s.Name, &s.Description, &s.ContentHash, &s.FileCount, &s.Size, &s.ArchiveSize, &s.SourceUrl, &s.CreatedAt, &s.UpdatedAt, &jobCount)
 		return toDto(s, jobCount), err
 	})
 	if err != nil {

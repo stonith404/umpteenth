@@ -160,29 +160,31 @@
 					<dt class="text-muted-foreground">In the sandbox</dt>
 					<dd class="font-mono text-xs leading-5 break-all">/ump/skills/{skill.name}</dd>
 				</dl>
-				<section class="flex flex-col gap-2">
-					<h3 class="text-sm font-medium">Files</h3>
-					<ul class="flex flex-col overflow-hidden rounded-lg border">
-						{#each skill.files ?? [] as file (file.path)}
-							{@const Icon = file.executable ? FileCodeIcon : FileIcon}
-							<li class="border-b last:border-b-0">
-								<button
-									type="button"
-									class="hover:bg-muted/50 aria-pressed:bg-muted flex w-full items-center gap-2 px-3 py-2 text-left"
-									aria-pressed={selected === file.path}
-									onclick={() => (selected = file.path)}
-								>
-									<Icon class="text-muted-foreground size-4 shrink-0" />
-									<span class="min-w-0 flex-1 truncate font-mono text-xs">{file.path}</span>
-									{#if file.executable}<Badge variant="secondary">Executable</Badge>{/if}
-									<span class="text-muted-foreground numeric shrink-0 text-xs">
-										{formatBytes(file.size)}
-									</span>
-								</button>
-							</li>
-						{/each}
-					</ul>
-				</section>
+				{#if skill.files}
+					<section class="flex flex-col gap-2">
+						<h3 class="text-sm font-medium">Files</h3>
+						<ul class="flex flex-col overflow-hidden rounded-lg border">
+							{#each skill.files as file (file.path)}
+								{@const Icon = file.executable ? FileCodeIcon : FileIcon}
+								<li class="border-b last:border-b-0">
+									<button
+										type="button"
+										class="hover:bg-muted/50 aria-pressed:bg-muted flex w-full items-center gap-2 px-3 py-2 text-left"
+										aria-pressed={selected === file.path}
+										onclick={() => (selected = file.path)}
+									>
+										<Icon class="text-muted-foreground size-4 shrink-0" />
+										<span class="min-w-0 flex-1 truncate font-mono text-xs">{file.path}</span>
+										{#if file.executable}<Badge variant="secondary">Executable</Badge>{/if}
+										<span class="text-muted-foreground numeric shrink-0 text-xs">
+											{formatBytes(file.size)}
+										</span>
+									</button>
+								</li>
+							{/each}
+						</ul>
+					</section>
+				{/if}
 				{#if selectedFile}
 					<section class="flex min-w-0 flex-col gap-2">
 						<div class="flex items-center justify-between gap-2">

@@ -77,6 +77,18 @@
 		dialogOpen = true;
 	}
 
+	// The table's rows come without the files, so the sheet opens with the row and gets them once the whole skill is loaded
+	async function openSkill(skill: Skill) {
+		viewing = skill;
+		const result = await tryCatch(skillService.get(skill.id));
+		if (viewing?.id !== skill.id) return;
+		if (result.error) {
+			apiErrorToast(result.error, `Failed to load the files of "${skill.name}"`);
+			return;
+		}
+		viewing = result.data;
+	}
+
 	function onSaved(skills: Skill[], created: boolean) {
 		if (skills.length > 1) toast.success(`Added ${skills.length} skills`);
 		else if (skills[0])
@@ -178,7 +190,7 @@
 			type="button"
 			class="flex max-w-full text-left"
 			title={skill.name}
-			onclick={() => (viewing = skill)}
+			onclick={() => openSkill(skill)}
 		>
 			<span class="truncate font-medium link-underline">{skill.name}</span>
 		</button>
@@ -232,7 +244,7 @@
 {#snippet actionsCell(skill: Skill)}
 	<RowActions
 		name={skill.name}
-		inline={{ label: 'View', icon: EyeIcon, onSelect: () => (viewing = skill) }}
+		inline={{ label: 'View', icon: EyeIcon, onSelect: () => openSkill(skill) }}
 		items={[
 			!!skill.sourceUrl && {
 				label: 'Update from link',
@@ -282,7 +294,7 @@
 	selectable
 	rowLabel={(skill) => skill.name}
 	{selectionActions}
-	onRowClick={(skill) => (viewing = skill)}
+	onRowClick={openSkill}
 	defaultSort="name"
 	searchPlaceholder="Search skills"
 >

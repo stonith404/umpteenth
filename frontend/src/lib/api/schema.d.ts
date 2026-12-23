@@ -3046,7 +3046,8 @@ export interface components {
 			description: string;
 			/** Format: int64 */
 			fileCount: number;
-			files: components['schemas']['SkillFile'][] | null;
+			/** @description The files of the skill, left out of lists */
+			files?: components['schemas']['SkillFile'][] | null;
 			id: string;
 			/**
 			 * Format: int64

@@ -3860,6 +3860,7 @@
 						"type": "integer"
 					},
 					"files": {
+						"description": "The files of the skill, left out of lists",
 						"items": {
 							"$ref": "#/components/schemas/SkillFile"
 						},
@@ -3895,7 +3896,6 @@
 					"name",
 					"description",
 					"contentHash",
-					"files",
 					"fileCount",
 					"size",
 					"archiveSize",
