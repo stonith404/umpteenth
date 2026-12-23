@@ -59,7 +59,7 @@ sandbox:
       value: "true"
       effect: NoSchedule
   allowUnrestrictedNetwork: false
-  # Left empty on purpose: the egress proxy then refuses every private address, even for jobs with Allow private network
+  # Left empty on purpose: the egress proxy then refuses every private address, even for jobs with Allow private network; list the pod and Service networks if pods have public addresses
   clusterRanges: []
   # Left empty on purpose: image builds run outside gVisor, so jobs can't use Dockerfiles
   registry:

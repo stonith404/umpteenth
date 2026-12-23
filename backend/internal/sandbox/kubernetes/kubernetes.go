@@ -275,6 +275,17 @@ func newAdapter(ctx context.Context, cfg Config) (*Adapter, error) {
 	if cfg.Registry != "" && cfg.RegistryUsername != "" {
 		a.pullSecret = "ump-registry-" + shortHash(cfg.InstanceID)
 	}
+
+	// This pod's own addresses show whether the cluster gives its pods public ones, which a server outside the cluster can't tell
+	if cfg.Kubeconfig == "" {
+		addrs, err := net.InterfaceAddrs()
+		if err != nil {
+			return nil, fmt.Errorf("failed to list the addresses of this pod: %w", err)
+		}
+		if err := a.checkPodAddresses(addrs); err != nil {
+			return nil, err
+		}
+	}
 	if len(cfg.ClusterRanges) == 0 {
 		a.log.InfoContext(ctx, "sandbox.kubernetes.cluster_ranges is empty, so the egress proxy refuses every private address, even for jobs that allow the private network")
 	}
@@ -433,6 +444,20 @@ func (a *Adapter) ContainerAddress(addr netip.Addr) bool {
 		}
 	}
 	return false
+}
+
+// checkPodAddresses refuses a cluster whose pods have public addresses outside the cluster ranges, since the egress proxy takes those for the internet and would lead sandboxes to every pod
+func (a *Adapter) checkPodAddresses(addrs []net.Addr) error {
+	for _, addr := range addrs {
+		prefix, err := netip.ParsePrefix(addr.String())
+		if err != nil {
+			return fmt.Errorf("failed to read the address %s of this pod: %w", addr, err)
+		}
+		if ip := prefix.Addr(); !egress.Blocked(ip) && !a.ContainerAddress(ip) {
+			return fmt.Errorf("kubernetes sandbox adapter: pods of this cluster have public addresses such as %s, which sandboxes could reach through the egress proxy; list the cluster's pod and Service networks in sandbox.kubernetes.cluster_ranges (sandbox.clusterRanges in the Helm chart)", ip)
+		}
+	}
+	return nil
 }
 
 // Close releases nothing, since sandboxes keep running for the reaper and the client holds no connection

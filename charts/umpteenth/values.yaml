@@ -97,7 +97,7 @@ sandbox:
   nodeSelector: {}
   # Taints they tolerate, as key, operator, value and effect
   tolerations: []
-  # The cluster's pod and Service networks, e.g. [10.244.0.0/16, 10.96.0.0/12], which sandboxes never reach through the egress proxy, not even with Allow private network; while empty, the proxy refuses every private address
+  # The cluster's pod and Service networks, e.g. [10.244.0.0/16, 10.96.0.0/12], which sandboxes never reach through the egress proxy, not even with Allow private network; while empty, the proxy refuses every private address; required when pods have public addresses, as on EKS with IPv6, or Umpteenth refuses to start
   clusterRanges: []
   # Offer jobs the unrestricted network, which skips the egress proxy and reaches public addresses directly
   allowUnrestrictedNetwork: true

@@ -14,11 +14,13 @@ import (
 	"github.com/google/go-containerregistry/pkg/v1/remote"
 	"k8s.io/client-go/rest"
 	"log/slog"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"net/netip"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -242,6 +244,25 @@ func TestContainerAddressFailsClosedWithoutClusterRanges(t *testing.T) {
 	assert.True(t, a.ContainerAddress(netip.MustParseAddr("::ffff:172.20.0.5")))
 	assert.True(t, a.ContainerAddress(netip.MustParseAddr("100.64.1.2")))
 	assert.False(t, a.ContainerAddress(netip.MustParseAddr("93.184.216.34")))
+}
+
+// Pods with public addresses look like the internet to the egress proxy, so their networks have to be known
+func TestPublicPodAddressesNeedClusterRanges(t *testing.T) {
+	address := func(cidr string) net.Addr {
+		ip, ipNet, err := net.ParseCIDR(cidr)
+		require.NoError(t, err)
+		return &net.IPNet{IP: ip, Mask: ipNet.Mask}
+	}
+	private := []net.Addr{address("127.0.0.1/8"), address("::1/128"), address("10.244.0.7/24"), address("fd00:10:244::7/64"), address("fe80::1/64")}
+	dualStack := append(slices.Clone(private), address("2600:1f13::7/128"))
+
+	unlisted := testAdapter(t, Config{})
+	require.NoError(t, unlisted.checkPodAddresses(private))
+	require.ErrorContains(t, unlisted.checkPodAddresses(dualStack), "2600:1f13::7")
+
+	// A list that leaves the public network out is as open as none
+	assert.Error(t, testAdapter(t, Config{ClusterRanges: []netip.Prefix{netip.MustParsePrefix("10.244.0.0/16")}}).checkPodAddresses(dualStack))
+	assert.NoError(t, testAdapter(t, Config{ClusterRanges: []netip.Prefix{netip.MustParsePrefix("2600:1f13::/56")}}).checkPodAddresses(dualStack))
 }
 
 // fakeCluster writes a kubeconfig for an API server that only answers the version endpoint
