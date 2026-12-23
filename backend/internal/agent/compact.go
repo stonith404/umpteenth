@@ -147,7 +147,8 @@ func compact(ctx context.Context, cfg Config, first llm.Message, turn int, promp
 	}
 
 	// Summarize the rendered history with a separate call that has no tools
-	transcript := renderTranscript(history, int(float64(window)*transcriptShare)*charsPerToken)
+	// The window can be any number the server reports, so the cap stays within what a conversation holds, which also keeps the conversion from overflowing
+	transcript := renderTranscript(history, int(min(float64(window)*transcriptShare*charsPerToken, maxConversationBytes)))
 	start := time.Now()
 	resp, err := cfg.Provider.Stream(ctx, llm.Request{
 		Model:     cfg.Model,

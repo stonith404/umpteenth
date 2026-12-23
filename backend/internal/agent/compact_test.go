@@ -5,6 +5,7 @@ package agent
 import (
 	"context"
 	"errors"
+	"math"
 	"strings"
 	"testing"
 
@@ -220,6 +221,15 @@ func TestAPromptThatIsTooLongIsCompactedAndRetried(t *testing.T) {
 	require.Len(t, reqs, 5)
 	require.Len(t, reqs[4].Messages, 3)
 	require.Contains(t, reqs[4].Messages[0].Text(), "summary")
+}
+
+func TestAnAbsurdContextWindowDoesNotBreakCompaction(t *testing.T) {
+	p := fake.New()
+	overflow := fake.ScriptedResponse{Error: "prompt is too long: 210000 tokens > 200000 maximum", ErrorStatus: 400}
+	p.Enqueue(readerCall(), readerCall(), overflow, fake.ScriptedResponse{Text: "summary"}, finishCall())
+
+	out := Run(context.Background(), Config{Provider: p, Model: "m", Tools: []Tool{&slowTool{name: "reader", readOnly: true}, FinishTool()}, Observer: nopObserver{}, ContextWindow: math.MaxInt}, userMsg("go"))
+	require.Equal(t, StatusSucceeded, out.Status, out.Reason)
 }
 
 func TestIsContextOverflow(t *testing.T) {
