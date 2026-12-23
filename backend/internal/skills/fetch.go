@@ -32,6 +32,8 @@ const (
 	maxScanBytes = 64 << 20
 	// maxChoices bounds the skills a preview lists
 	maxChoices = 100
+	// maxSkillDirs bounds the skills one read of a repository finds, since even empty ones take up memory and millions of them compress to almost nothing
+	maxSkillDirs = 10_000
 )
 
 // githubNameRe matches the owner and repository names GitHub allows, which keeps them from changing the archive URL's path
@@ -362,6 +364,13 @@ func scanFolder(body io.Reader, dir string, pick func(rel string) (group, inner 
 			continue
 		}
 		if path.Base(rel) == skillFile {
+			if len(scan.skillDirs) == maxSkillDirs {
+				return nil, invalid("too_many_skills", fmt.Sprintf("points at a folder with more than %d skills, so link to a folder further down", maxSkillDirs))
+			}
+			err = checkEntry(rel, 0)
+			if err != nil {
+				return nil, err
+			}
 			scan.skillDirs = append(scan.skillDirs, path.Dir(rel))
 		}
 		key, inner, ok := pick(rel)

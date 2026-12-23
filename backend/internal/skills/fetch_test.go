@@ -7,6 +7,7 @@ import (
 	"bytes"
 	"compress/gzip"
 	"context"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -311,6 +312,22 @@ func TestPreviewListsTheSkillsOfAFolder(t *testing.T) {
 	in.Body.URL = "https://example.com/pdf.skill"
 	_, err = h.m.previewImport(h.ctx, in)
 	requireInvalidField(t, err, "url", "not_a_folder")
+}
+
+func TestScanBoundsTheSkillsItRemembers(t *testing.T) {
+	entries := make([]tarEntry, maxSkillDirs+1)
+	for i := range entries {
+		entries[i].name = fmt.Sprintf("%d/SKILL.md", i)
+	}
+	pick := func(string) (string, string, bool) { return "", "", false }
+	_, err := scanFolder(bytes.NewReader(repoArchive(t, entries[1:]...)), "", pick)
+	require.NoError(t, err)
+	_, err = scanFolder(bytes.NewReader(repoArchive(t, entries...)), "", pick)
+	require.Equal(t, "too_many_skills", codeOf(t, err))
+
+	// A few folders with endless names would take up as much as many short ones
+	_, err = scanFolder(bytes.NewReader(repoArchive(t, tarEntry{name: strings.Repeat("a/", maxPathBytes) + "SKILL.md"})), "", pick)
+	require.Equal(t, "unsafe_path", codeOf(t, err))
 }
 
 func TestImportAddsThePickedSkills(t *testing.T) {
