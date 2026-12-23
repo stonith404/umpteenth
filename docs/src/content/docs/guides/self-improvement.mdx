@@ -41,6 +41,7 @@ Every change to the playbook, yours or reflection's, saves a new numbered versio
 With **Self-improve** on, the default for new jobs, Umpteenth reflects on each run that ends **Succeeded**, **Failed** or **Timed out**.
 It skips a run that failed before any work started, such as on the daily spend limit, unless the setup script caused the failure.
 It also skips a scripted run that succeeded without the agent's help, so a graduated job costs no reflection while its script works.
+Reflection fails on a run whose timeline takes up more than 64 MiB.
 After you change a graduated job's instruction, Umpteenth reflects on the next run anyway, so main catches up with the change.
 
 With **Self-improve** off, the playbook changes only through your own edits and through **Learn from this run**, which starts reflection on one run that succeeded, failed or timed out.

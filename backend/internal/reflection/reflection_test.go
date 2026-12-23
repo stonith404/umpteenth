@@ -300,6 +300,29 @@ func TestReflectAppliesOperationsAsANewVersion(t *testing.T) {
 	assert.Equal(t, 1, content.Learnings[0].Hits)
 }
 
+func TestReflectRefusesARunWithTooManyEvents(t *testing.T) {
+	db := testutil.NewDatabaseForTest(t)
+	wid := testutil.SeedWorkspace(t, db)
+	jobID := testutil.SeedJob(t, db, wid, "skip")
+	runID := seedRun(t, db, wid, jobID, 1, runner.ModeAssisted, 1)
+	testutil.Exec(t, db, `WITH RECURSIVE s(n) AS (SELECT 1 UNION ALL SELECT n + 1 FROM s WHERE n < 65)
+		INSERT INTO run_events (run_id, seq, ts, type, payload) SELECT $1, n, n, 'log', $2 FROM s`, runID, strings.Repeat("x", 1<<20))
+	m := newModule(db, playbook.New(playbook.Dependencies{DB: db}), fake.New(), runner.JobConfig{ReflectionModelID: "m1"})
+	run, err := m.queries.GetRun(t.Context(), reflectiondb.GetRunParams{WorkspaceID: wid, ID: runID})
+	require.NoError(t, err)
+
+	_, err = m.reflect(t.Context(), run)
+	require.ErrorContains(t, err, "too much to learn from")
+
+	// The job still learns from its later runs, although it can't graduate on a run nobody can judge
+	run, err = m.queries.GetRun(t.Context(), reflectiondb.GetRunParams{WorkspaceID: wid, ID: seedRun(t, db, wid, jobID, 2, runner.ModeAssisted, 1)})
+	require.NoError(t, err)
+	g, err := m.checkGraduation(t.Context(), run, []reflectiondb.RunEventsRow{{Type: events.TypeFinish, Payload: "{}"}}, playbook.Content{}, "", newRedactor(nil))
+	require.NoError(t, err)
+	assert.False(t, g.Eligible)
+	assert.Contains(t, g.Reason, "run #1 take up more than")
+}
+
 func TestReflectAsksAgainWhenChangesAreMissing(t *testing.T) {
 	fix := submit(t, map[string]any{"summary": "Recorded the fork's branch", "changed": true, "usedLearnings": []string{}, "ops": []any{
 		op(playbook.OpAddLearning, map[string]any{"text": "The fork's default branch is main"}),

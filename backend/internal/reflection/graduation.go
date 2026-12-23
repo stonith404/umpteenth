@@ -3,6 +3,7 @@ package reflection
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"math"
 	"slices"
@@ -99,9 +100,14 @@ func (m *Module) checkGraduation(ctx context.Context, run reflectiondb.GetRunRow
 		}
 
 		// Events are loaded one run at a time, since most jobs settle the question within two runs
-		rows, err := m.queries.RunEvents(ctx, p.ID)
+		rows, err := m.loadEvents(ctx, p.ID, p.Number)
+		if errors.Is(err, errTooManyEvents) {
+			// Such a run can't be judged, which keeps the job from graduating but not from learning from its later runs
+			g.Reason = err.Error()
+			return g, nil
+		}
 		if err != nil {
-			return g, fmt.Errorf("failed to load the events of run #%d: %w", p.Number, err)
+			return g, err
 		}
 		ids = append(ids, p.ID)
 		pattern := patternOf(p.Number, p.Status, p.Mode, rows)

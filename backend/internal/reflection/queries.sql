@@ -39,6 +39,9 @@ ORDER BY number DESC LIMIT sqlc.arg(max_runs);
 -- The run was loaded through its workspace first, and events are reached through it
 SELECT type, ms, payload FROM run_events WHERE run_id = sqlc.arg(run_id) ORDER BY seq;
 
+-- name: RunEventsSize :one
+SELECT CAST(COALESCE(SUM(LENGTH(payload)), 0) AS BIGINT) FROM run_events WHERE run_id = sqlc.arg(run_id);
+
 -- name: FailStalePending :execrows
 -- unscoped: the reconciler ends reflections across workspaces whose task was lost, so they can be started again
 UPDATE runs SET reflection = 'failed', reflection_error = 'Reflection did not finish, start it again from the run page'

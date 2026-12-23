@@ -25,6 +25,8 @@ const (
 	// maxCandidates and maxCandidateChars bound the candidate scripts included in the prompt
 	maxCandidates     = 10
 	maxCandidateChars = 16_000
+	// maxEventBytes bounds the events of one run that are loaded, since a run may record any number of them
+	maxEventBytes = 64 << 20
 	// callTimeout bounds one model call, which can take minutes for a long structured answer on a local model
 	callTimeout = 5 * time.Minute
 	// verifyTimeout bounds waiting for a proposed Dockerfile to build
@@ -73,9 +75,9 @@ func (m *Module) reflect(ctx context.Context, run reflectiondb.GetRunRow) (resul
 	}
 
 	// The run's events are loaded once, for the graduation check, the transcript and the shadow run
-	runEvents, err := m.queries.RunEvents(ctx, run.ID)
+	runEvents, err := m.loadEvents(ctx, run.ID, run.Number)
 	if err != nil {
-		return res, fmt.Errorf("failed to load the run's events: %w", err)
+		return res, err
 	}
 
 	// Whether the job may graduate is decided from its runs, so the model can't promote a job that isn't ready
@@ -175,6 +177,24 @@ func (m *Module) reflect(ctx context.Context, run reflectiondb.GetRunRow) (resul
 	}
 	res.Version, res.Ops, err = m.save(ctx, run, baseVersion, next, results, ans.Summary, actx)
 	return res, err
+}
+
+var errTooManyEvents = fmt.Errorf("take up more than %d MiB, which is too much to learn from", maxEventBytes>>20)
+
+// loadEvents returns the events of a run, or errTooManyEvents when they are too large to hold in memory
+func (m *Module) loadEvents(ctx context.Context, runID string, number int64) ([]reflectiondb.RunEventsRow, error) {
+	size, err := m.queries.RunEventsSize(ctx, runID)
+	if err != nil {
+		return nil, fmt.Errorf("failed to measure the events of run #%d: %w", number, err)
+	}
+	if size > maxEventBytes {
+		return nil, fmt.Errorf("the events of run #%d %w", number, errTooManyEvents)
+	}
+	rows, err := m.queries.RunEvents(ctx, runID)
+	if err != nil {
+		return nil, fmt.Errorf("failed to load the events of run #%d: %w", number, err)
+	}
+	return rows, nil
 }
 
 // stillClaimed tells whether the run still waits for this reflection's result, which it does while it carries this claim's request time

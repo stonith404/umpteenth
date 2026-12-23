@@ -552,6 +552,17 @@ func (q *Queries) RunEvents(ctx context.Context, runID string) ([]RunEventsRow, 
 	return items, nil
 }
 
+const runEventsSize = `-- name: RunEventsSize :one
+SELECT CAST(COALESCE(SUM(LENGTH(payload)), 0) AS BIGINT) FROM run_events WHERE run_id = $1
+`
+
+func (q *Queries) RunEventsSize(ctx context.Context, runID string) (int64, error) {
+	row := q.db.QueryRowContext(ctx, runEventsSize, runID)
+	var column_1 int64
+	err := row.Scan(&column_1)
+	return column_1, err
+}
+
 const suggestionsForReflection = `-- name: SuggestionsForReflection :many
 SELECT key, kind, text, status, seen FROM job_suggestions
 WHERE workspace_id = $1 AND job_id = $2
