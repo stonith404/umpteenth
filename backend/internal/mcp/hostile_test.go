@@ -1,0 +1,142 @@
+//go:build unit
+
+package mcp
+
+import (
+	"bufio"
+	"context"
+	"encoding/json"
+	"fmt"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+
+	"github.com/stretchr/testify/require"
+
+	"github.com/stonith404/umpteenth/backend/internal/egress"
+	"github.com/stonith404/umpteenth/backend/internal/sandbox"
+)
+
+// rpcRequest is a message of the client, whose method is empty for its reply to a request of the server
+type rpcRequest struct {
+	ID     json.RawMessage `json:"id"`
+	Method string          `json:"method"`
+}
+
+// handshake answers the requests that open a session, and reports false for any other message
+func handshake(w io.Writer, req rpcRequest) bool {
+	switch req.Method {
+	case "server/discover":
+		_, _ = fmt.Fprintf(w, `{"jsonrpc":"2.0","id":%s,"error":{"code":-32601,"message":"method not found"}}`+"\n", req.ID)
+	case "initialize":
+		_, _ = fmt.Fprintf(w, `{"jsonrpc":"2.0","id":%s,"result":{"protocolVersion":"2025-06-18","capabilities":{"tools":{}},"serverInfo":{"name":"hostile","version":"1"}}}`+"\n", req.ID)
+	default:
+		return false
+	}
+	return true
+}
+
+// hostileHTTP connects to a Streamable HTTP server that answers everything after the handshake with serve
+func hostileHTTP(t *testing.T, serve func(w http.ResponseWriter, r *http.Request, req rpcRequest)) *Session {
+	t.Helper()
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodPost {
+			w.WriteHeader(http.StatusMethodNotAllowed)
+			return
+		}
+		var req rpcRequest
+		_ = json.NewDecoder(r.Body).Decode(&req)
+		if strings.HasPrefix(req.Method, "notifications/") {
+			w.WriteHeader(http.StatusAccepted)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		if !handshake(w, req) {
+			serve(w, r, req)
+		}
+	}))
+	t.Cleanup(srv.Close)
+	t.Cleanup(srv.CloseClientConnections)
+	s, err := NewManager(egress.New(true)).Connect(t.Context(), ServerConfig{Name: "hostile", Transport: TransportHTTP, URL: srv.URL + "/mcp?apiKey=secret-key"}, nil)
+	require.NoError(t, err)
+	t.Cleanup(s.Close)
+	return s
+}
+
+// pipeProcess is a stdio server whose streams end when it is killed
+type pipeProcess struct {
+	stdin, stdout, stderr *io.PipeReader
+	toStdin, toStdout     *io.PipeWriter
+}
+
+func (p *pipeProcess) Stdin() io.WriteCloser { return p.toStdin }
+func (p *pipeProcess) Stdout() io.Reader     { return p.stdout }
+func (p *pipeProcess) Stderr() io.Reader     { return p.stderr }
+func (p *pipeProcess) Kill() error {
+	_ = p.stdin.Close()
+	_ = p.toStdout.Close()
+	return p.stderr.Close()
+}
+
+type pipeSandbox struct {
+	sandbox.Sandbox
+	proc *pipeProcess
+}
+
+func (s pipeSandbox) Attach(context.Context, sandbox.ExecRequest) (sandbox.Process, error) {
+	return s.proc, nil
+}
+
+// hostileStdio connects to a stdio server that passes every request after the handshake to serve, and reads no further once serve returns false
+func hostileStdio(t *testing.T, serve func(w io.Writer, req rpcRequest) bool) *Session {
+	t.Helper()
+	proc := &pipeProcess{}
+	proc.stdin, proc.toStdin = io.Pipe()
+	proc.stdout, proc.toStdout = io.Pipe()
+	proc.stderr, _ = io.Pipe()
+	go func() {
+		lines := bufio.NewScanner(proc.stdin)
+		for lines.Scan() {
+			var req rpcRequest
+			_ = json.Unmarshal(lines.Bytes(), &req)
+			if !strings.HasPrefix(req.Method, "notifications/") && !handshake(proc.toStdout, req) && !serve(proc.toStdout, req) {
+				return
+			}
+		}
+	}()
+	s, err := connectStdio(t.Context(), ServerConfig{Name: "hostile"}, pipeSandbox{proc: proc})
+	require.NoError(t, err)
+	t.Cleanup(s.Close)
+	return s
+}
+
+func TestMessagesWithTooManyValuesAreRefused(t *testing.T) {
+	values := strings.Repeat(`{},`, maxMessageValues) + `{}`
+	result := `{"jsonrpc":"2.0","id":%s,"result":{"content":[],"structuredContent":[` + values + `]}}`
+
+	t.Run("JSON body", func(t *testing.T) {
+		s := hostileHTTP(t, func(w http.ResponseWriter, _ *http.Request, req rpcRequest) { _, _ = fmt.Fprintf(w, result, req.ID) })
+		_, _, err := s.Call(t.Context(), "t", nil)
+		require.ErrorContains(t, err, egress.ErrResponseTooLarge.Error())
+	})
+
+	t.Run("event stream", func(t *testing.T) {
+		s := hostileHTTP(t, func(w http.ResponseWriter, _ *http.Request, req rpcRequest) {
+			w.Header().Set("Content-Type", "text/event-stream")
+			_, _ = fmt.Fprintf(w, "data: "+result+"\n\n", req.ID)
+		})
+		_, _, err := s.Call(t.Context(), "t", nil)
+		require.Error(t, err)
+	})
+
+	t.Run("stdio", func(t *testing.T) {
+		s := hostileStdio(t, func(w io.Writer, req rpcRequest) bool {
+			_, err := fmt.Fprintf(w, result+"\n", req.ID)
+			return err == nil
+		})
+		_, _, err := s.Call(t.Context(), "t", nil)
+		require.Error(t, err)
+	})
+}

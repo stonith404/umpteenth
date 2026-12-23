@@ -43,21 +43,23 @@ func (r *countingBody) Close() error {
 func TestHTTPResponseLimitsKeepSSEStreamsOpen(t *testing.T) {
 	for _, tc := range []struct {
 		name        string
+		method      string
 		status      int
 		contentType string
 		limited     bool
 	}{
-		{"json", http.StatusOK, "application/json", true},
-		{"error without content type", http.StatusBadRequest, "", true},
-		{"error claiming to be SSE", http.StatusBadRequest, "text/event-stream", true},
-		{"SSE stream", http.StatusOK, "text/event-stream; charset=utf-8", false},
+		{"json", http.MethodPost, http.StatusOK, "application/json", true},
+		{"error without content type", http.MethodPost, http.StatusBadRequest, "", true},
+		{"error claiming to be SSE", http.MethodPost, http.StatusBadRequest, "text/event-stream", true},
+		{"SSE stream", http.MethodPost, http.StatusOK, "text/event-stream; charset=utf-8", false},
+		{"legacy SSE stream without content type", http.MethodGet, http.StatusOK, "", false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			body := &countingBody{remaining: maxHTTPResponseBytes + 1}
+			body := &countingBody{remaining: maxMessageBytes + 1}
 			transport := &responseLimitTransport{base: roundTripFunc(func(*http.Request) (*http.Response, error) {
 				return &http.Response{StatusCode: tc.status, Header: http.Header{"Content-Type": []string{tc.contentType}}, Body: body}, nil
 			})}
-			req, err := http.NewRequestWithContext(context.Background(), http.MethodPost, "https://mcp.example.com", nil)
+			req, err := http.NewRequestWithContext(context.Background(), tc.method, "https://mcp.example.com", nil)
 			require.NoError(t, err)
 			resp, err := transport.RoundTrip(req)
 			require.NoError(t, err)
@@ -67,10 +69,10 @@ func TestHTTPResponseLimitsKeepSSEStreamsOpen(t *testing.T) {
 			if tc.limited {
 				var tooLarge *http.MaxBytesError
 				require.ErrorAs(t, err, &tooLarge)
-				require.EqualValues(t, maxHTTPResponseBytes, n)
+				require.EqualValues(t, maxMessageBytes, n)
 			} else {
 				require.NoError(t, err)
-				require.EqualValues(t, maxHTTPResponseBytes+1, n)
+				require.EqualValues(t, maxMessageBytes+1, n)
 			}
 			require.NoError(t, resp.Body.Close())
 			require.True(t, body.closed)

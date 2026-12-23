@@ -109,14 +109,14 @@ func (m *Manager) connectHTTP(ctx context.Context, cfg ServerConfig) (*Session, 
 	httpClient.Transport = &originHeaderTransport{base: transport, origin: serverOrigin, headers: cfg.Headers}
 
 	// Streamable HTTP is the current transport; the legacy SSE transport is tried for older servers
-	cs, err := newClient().Connect(ctx, &sdk.StreamableClientTransport{Endpoint: cfg.URL, HTTPClient: httpClient, DisableStandaloneSSE: true, MaxRetries: 2}, nil)
+	cs, err := newClient().Connect(ctx, &sdk.StreamableClientTransport{Endpoint: cfg.URL, HTTPClient: httpClient, DisableStandaloneSSE: true, MaxRetries: 2, MaxEventSize: maxMessageBytes}, nil)
 	var cancel context.CancelFunc
 	if err != nil {
 		// The legacy SSE stream stays bound to the context it was opened with, and callers end theirs once the tools are listed
 		// The stream therefore gets a context that only ends with the session, while the caller's context still bounds the handshake
 		sseCtx, sseCancel := context.WithCancel(context.WithoutCancel(ctx))
 		stop := context.AfterFunc(ctx, sseCancel)
-		legacy, legacyErr := newClient().Connect(sseCtx, &sdk.SSEClientTransport{Endpoint: cfg.URL, HTTPClient: httpClient}, nil)
+		legacy, legacyErr := newClient().Connect(sseCtx, &sdk.SSEClientTransport{Endpoint: cfg.URL, HTTPClient: httpClient, MaxEventSize: maxMessageBytes}, nil)
 		stop()
 		if legacyErr != nil {
 			sseCancel()
@@ -147,7 +147,8 @@ func connectStdio(ctx context.Context, cfg ServerConfig, sb sandbox.Sandbox) (*S
 	}
 	go func() { _, _ = io.Copy(stderr, proc.Stderr()) }()
 
-	cs, err := newClient().Connect(ctx, &sdk.IOTransport{Reader: io.NopCloser(proc.Stdout()), Writer: proc.Stdin()}, nil)
+	stdout := egress.LimitValues(io.NopCloser(proc.Stdout()), maxMessageValues, false)
+	cs, err := newClient().Connect(ctx, &sdk.IOTransport{Reader: stdout, Writer: proc.Stdin(), MaxLineLength: maxMessageBytes}, nil)
 	if err != nil {
 		_ = proc.Kill()
 		msg := strings.TrimSpace(stderr.String())

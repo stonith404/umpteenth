@@ -149,3 +149,8 @@ Umpteenth skips a disabled server in every job, and each job's **MCP servers** c
 A digest job that reads pull requests has no use for the tool that merges them, so leave that tool off its list.
 A new attachment allows all of the server's tools, including the ones it adds later.
 Once you've tested the server, the tools button on the attachment opens a checklist, where you untick **All tools** and pick the tools the job needs.
+
+## Size limits
+
+A tool result can take up to 4 MiB and hold up to 100,000 JSON values.
+A larger one fails the tool call and can end the connection, which leaves the server's tools unavailable for the rest of the run.
