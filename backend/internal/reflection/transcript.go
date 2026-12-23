@@ -83,7 +83,7 @@ func buildWithLimits(rows []reflectiondb.RunEventsRow, redact func(string) strin
 		b       strings.Builder
 		pending = map[string]string{}
 		// installers are the base names of files the run wrote that install software
-		installers []string
+		installers = map[string]bool{}
 	)
 	line := func(format string, args ...any) {
 		fmt.Fprintf(&b, format, args...)
@@ -117,7 +117,7 @@ func buildWithLimits(rows []reflectiondb.RunEventsRow, redact func(string) strin
 
 			// A script the agent wrote that installs software counts as an install once a bash command runs it
 			if file, text := writtenFile(p); file != "" && playbook.FindInstall(text) != "" {
-				installers = append(installers, path.Base(file))
+				installers[path.Base(file)] = true
 			}
 			if p.Name == "remember" {
 				var note struct {
@@ -203,20 +203,20 @@ func writtenFile(p toolCallPayload) (string, string) {
 }
 
 // installs reports whether a bash command installs software, directly or by running a file the run wrote that does
-func installs(cmd string, installers []string) bool {
+func installs(cmd string, installers map[string]bool) bool {
 	if playbook.FindInstall(cmd) != "" || localInstall.MatchString(cmd) {
 		return true
 	}
 
 	// A file the run wrote counts only when the command executes it, since git add or an editor naming a repository's Dockerfile installs nothing
-	return slices.ContainsFunc(installers, func(name string) bool { return runsFile(cmd, name) })
+	return runsFile(cmd, installers)
 }
 
 // interpreters run the file named in their arguments, such as bash get_node.sh or python3 get_node.py
 var interpreters = regexp.MustCompile(`^(?:bash|sh|zsh|dash|source|\.|python(?:3(?:\.\d+)?)?|node|bun|deno|tsx|ts-node|ruby|perl)$`)
 
-// runsFile reports whether a shell command executes a file with the given base name, as a command of its own or through an interpreter
-func runsFile(cmd, name string) bool {
+// runsFile reports whether a shell command executes a file with one of the given base names, as a command of its own or through an interpreter
+func runsFile(cmd string, names map[string]bool) bool {
 	replacer := strings.NewReplacer("&&", "\n", "||", "\n", ";", "\n", "|", "\n")
 	for part := range strings.SplitSeq(replacer.Replace(cmd), "\n") {
 		// Variable assignments and wrappers such as sudo come before the command that runs
@@ -229,7 +229,7 @@ func runsFile(cmd, name string) bool {
 		}
 
 		// The file runs as the command itself, such as ./get_node.sh or /workspace/get_node.sh
-		if path.Base(fields[0]) == name {
+		if names[path.Base(fields[0])] {
 			return true
 		}
 
@@ -241,7 +241,7 @@ func runsFile(cmd, name string) bool {
 		case !interpreters.MatchString(fields[0]):
 			continue
 		}
-		if slices.ContainsFunc(args, func(arg string) bool { return path.Base(arg) == name }) {
+		if slices.ContainsFunc(args, func(arg string) bool { return names[path.Base(arg)] }) {
 			return true
 		}
 	}

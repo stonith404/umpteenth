@@ -98,6 +98,24 @@ func TestTranscriptCountsRuntimeDownloadsAsInstalls(t *testing.T) {
 	assert.EqualValues(t, 30_000, tr.Timings.InstallMs)
 }
 
+func TestTranscriptOfARunWithManyInstallersBuildsQuickly(t *testing.T) {
+	var rows []reflectiondb.RunEventsRow
+	for i := range 2_000 {
+		rows = append(rows, event("tool.call", 0, map[string]any{"callId": "w", "name": "write_file", "args": map[string]any{"path": fmt.Sprintf("%d.sh", i), "content": "npm i -g x"}}))
+	}
+	for range 20 {
+		rows = append(rows,
+			event("tool.call", 0, map[string]any{"callId": "b", "name": "bash", "args": map[string]any{"command": strings.Repeat("a;", 2_000)}}),
+			event("tool.result", 0, map[string]any{"callId": "b", "content": "done"}),
+		)
+	}
+
+	// Looking for each installer in each command on its own would take over a minute here, and hours for a long run
+	start := time.Now()
+	buildTranscript(rows, newRedactor(nil))
+	assert.Less(t, time.Since(start), 5*time.Second)
+}
+
 func TestEnvironmentSectionMovesInstallsRightAway(t *testing.T) {
 	const moveNow = "Move the software this run installed into the Dockerfile with set_dockerfile"
 
