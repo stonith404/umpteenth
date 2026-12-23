@@ -29,10 +29,14 @@ import (
 	"github.com/stonith404/umpteenth/backend/internal/runner"
 	"github.com/stonith404/umpteenth/backend/internal/skills/skillsdb"
 	"github.com/stonith404/umpteenth/backend/internal/storage"
+	"github.com/stonith404/umpteenth/backend/internal/utils/shares"
 )
 
 // uploadReadTimeout bounds reading an uploaded zip, which takes longer than a JSON body on a slow connection
 const uploadReadTimeout = 60 * time.Second
+
+// maxTransfersPerPerson is how many skills one person uploads, imports or downloads at once on a replica, since each one is held in memory until the last byte is read
+const maxTransfersPerPerson = 4
 
 // JobChecker verifies a job belongs to the workspace
 type JobChecker interface {
@@ -62,29 +66,43 @@ type Module struct {
 	queries *skillsdb.Queries
 	// githubArchives serves the tarballs of GitHub repositories, which unit tests point at a fake
 	githubArchives string
+	// transfers counts the uploads, imports and downloads each person has running on this replica
+	transfers *shares.Shares
 }
 
 func New(deps Dependencies) *Module {
-	return &Module{deps: deps, db: deps.DB, queries: skillsdb.New(deps.DB), githubArchives: defaultGitHubArchives}
+	return &Module{deps: deps, db: deps.DB, queries: skillsdb.New(deps.DB), githubArchives: defaultGitHubArchives, transfers: shares.New(maxTransfersPerPerson)}
 }
 
 // SetJobs wires the job checker, which is built after this module
 func (m *Module) SetJobs(j JobChecker) { m.deps.Jobs = j }
 
 func (m *Module) RegisterRoutes(api huma.API, auth huma.Middlewares) {
+	limited := append(slices.Clone(auth), m.limitTransfers)
 	httpserver.Register(api, httpserver.Describe(httpserver.Operation("list-skills", http.MethodGet, "/api/skills", "Skills"), "Lists the skills uploaded to the workspace, folders of instructions and files that jobs can be given."), auth, m.list)
-	httpserver.Register(api, uploadOperation("create-skill", http.MethodPost, "/api/skills"), auth, m.create)
+	httpserver.Register(api, uploadOperation("create-skill", http.MethodPost, "/api/skills"), limited, m.create)
 	httpserver.Register(api, httpserver.Operation("get-skill", http.MethodGet, "/api/skills/{id}", "Skills"), auth, m.get)
-	httpserver.Register(api, httpserver.Operation("import-skill", http.MethodPost, "/api/skills/import", "Skills"), auth, m.importSkill)
-	httpserver.Register(api, httpserver.Operation("preview-skill-import", http.MethodPost, "/api/skills/import/preview", "Skills"), auth, m.previewImport)
-	httpserver.Register(api, uploadOperation("replace-skill", http.MethodPut, "/api/skills/{id}"), auth, m.replace)
-	httpserver.Register(api, httpserver.Operation("reimport-skill", http.MethodPost, "/api/skills/{id}/import", "Skills"), auth, m.reimportSkill)
+	httpserver.Register(api, httpserver.Operation("import-skill", http.MethodPost, "/api/skills/import", "Skills"), limited, m.importSkill)
+	httpserver.Register(api, httpserver.Operation("preview-skill-import", http.MethodPost, "/api/skills/import/preview", "Skills"), limited, m.previewImport)
+	httpserver.Register(api, uploadOperation("replace-skill", http.MethodPut, "/api/skills/{id}"), limited, m.replace)
+	httpserver.Register(api, httpserver.Operation("reimport-skill", http.MethodPost, "/api/skills/{id}/import", "Skills"), limited, m.reimportSkill)
 	httpserver.Register(api, httpserver.Operation("delete-skill", http.MethodDelete, "/api/skills/{id}", "Skills"), auth, m.delete)
 	httpserver.Register(api, httpserver.Operation("delete-skills", http.MethodPost, "/api/skills/delete", "Skills"), auth, m.deleteMany)
-	httpserver.Register(api, httpserver.Operation("get-skill-file", http.MethodGet, "/api/skills/{id}/file", "Skills"), auth, m.getFile)
-	httpserver.Register(api, httpserver.Operation("download-skill", http.MethodGet, "/api/skills/{id}/download", "Skills"), auth, m.download)
+	httpserver.Register(api, httpserver.Operation("get-skill-file", http.MethodGet, "/api/skills/{id}/file", "Skills"), limited, m.getFile)
+	httpserver.Register(api, httpserver.Operation("download-skill", http.MethodGet, "/api/skills/{id}/download", "Skills"), limited, m.download)
 	httpserver.Register(api, httpserver.Describe(httpserver.Operation("get-job-skills", http.MethodGet, "/api/jobs/{id}/skills", "Skills"), "Lists the skills a job's runs find in /ump/skills."), auth, m.getJobSkills)
 	httpserver.Register(api, httpserver.Describe(httpserver.Operation("set-job-skills", http.MethodPut, "/api/jobs/{id}/skills", "Skills"), "Replaces the skills a job's runs get with the given list, so include the ones it should keep."), auth, m.setJobSkills)
+}
+
+// limitTransfers refuses a request that would hold a whole skill in memory while the person behind it has too many of them running already
+func (m *Module) limitTransfers(ctx huma.Context, next func(huma.Context)) {
+	release, ok := m.transfers.Acquire(principal.CallerID(ctx.Context()))
+	if !ok {
+		httpserver.WriteError(ctx, apperror.New(apperror.CodeRateLimited, http.StatusTooManyRequests, "Too many of your skill uploads and downloads are running already, try again once one of them has finished"))
+		return
+	}
+	defer release()
+	next(ctx)
 }
 
 // uploadOperation takes a zip as the raw request body

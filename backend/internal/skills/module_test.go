@@ -3,12 +3,16 @@
 package skills
 
 import (
+	"bytes"
 	"context"
 	"fmt"
 	"io/fs"
+	"net/http"
 	"strings"
 	"testing"
 
+	"github.com/danielgtaylor/huma/v2"
+	"github.com/danielgtaylor/huma/v2/humatest"
 	"github.com/stretchr/testify/require"
 
 	"github.com/stonith404/umpteenth/backend/internal/apperror"
@@ -18,6 +22,7 @@ import (
 	"github.com/stonith404/umpteenth/backend/internal/skills/skillsdb"
 	"github.com/stonith404/umpteenth/backend/internal/storage"
 	"github.com/stonith404/umpteenth/backend/internal/testutil"
+	"github.com/stonith404/umpteenth/backend/internal/utils/shares"
 )
 
 // jobChecker accepts the jobs seeded for the test's workspace
@@ -115,6 +120,33 @@ func TestReplaceKeepsTheNameAndSwapsTheBlob(t *testing.T) {
 	require.Equal(t, "Second", out.Body.Description)
 	require.NotEqual(t, s.ContentHash, out.Body.ContentHash)
 	require.Equal(t, []string{blobKey(s.ID, out.Body.ContentHash)}, h.blobs(t, s.ID))
+}
+
+func TestOnePersonCannotTransferSkillsWithoutEnd(t *testing.T) {
+	h := newHarness(t)
+	s := h.create(t, skillZip(t, "demo", "Says hello"))
+	h.m.transfers = shares.New(1)
+	_, api := humatest.New(t)
+	h.m.RegisterRoutes(api, huma.Middlewares{func(ctx huma.Context, next func(huma.Context)) {
+		next(huma.WithContext(ctx, principal.WithPrincipal(ctx.Context(), principal.Principal{WorkspaceID: h.wid, UserID: ctx.Header("X-User")})))
+	}})
+
+	// Someone at their limit is refused before the skill is loaded or the upload is read, while everyone else's still goes through
+	release, ok := h.m.transfers.Acquire("ada")
+	require.True(t, ok)
+	for _, p := range []string{"/download", "/file?path=SKILL.md"} {
+		require.Equal(t, http.StatusTooManyRequests, api.Get("/api/skills/"+s.ID+p, "X-User: ada").Code, p)
+		require.Equal(t, http.StatusOK, api.Get("/api/skills/"+s.ID+p, "X-User: bob").Code, p)
+	}
+	upload := func() int {
+		return api.Post("/api/skills", "X-User: ada", "Content-Type: application/zip", bytes.NewReader(skillZip(t, "other", "Says bye"))).Code
+	}
+	require.Equal(t, http.StatusTooManyRequests, upload())
+
+	// A finished transfer gives its place back
+	release()
+	require.Equal(t, http.StatusOK, upload())
+	require.Equal(t, http.StatusOK, api.Get("/api/skills/"+s.ID+"/download", "X-User: ada").Code)
 }
 
 func TestReplaceRefusesAStaleVersion(t *testing.T) {
