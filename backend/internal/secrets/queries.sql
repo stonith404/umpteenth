@@ -18,6 +18,10 @@ SELECT name FROM secrets WHERE workspace_id = sqlc.arg(workspace_id) ORDER BY na
 -- name: SecretExists :one
 SELECT COUNT(*) FROM secrets WHERE workspace_id = sqlc.arg(workspace_id) AND id = sqlc.arg(id);
 
+-- name: ListJobSecretNames :many
+SELECT js.env_name, s.id, s.name FROM job_secrets js JOIN secrets s ON s.id = js.secret_id
+WHERE s.workspace_id = sqlc.arg(workspace_id) AND js.job_id = sqlc.arg(job_id) ORDER BY js.env_name;
+
 -- name: ListJobSecrets :many
 SELECT js.env_name, s.id, s.name, s.value_enc FROM job_secrets js JOIN secrets s ON s.id = js.secret_id
 WHERE s.workspace_id = sqlc.arg(workspace_id) AND js.job_id = sqlc.arg(job_id) ORDER BY js.env_name;

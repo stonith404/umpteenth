@@ -244,7 +244,7 @@ func (m *Module) getJobSecrets(ctx context.Context, in *idInput) (*jobSecretsOut
 	if err := m.deps.Jobs.JobExists(ctx, wid, in.ID); err != nil {
 		return nil, err
 	}
-	rows, err := m.queries.ListJobSecrets(ctx, secretsdb.ListJobSecretsParams{WorkspaceID: wid, JobID: in.ID})
+	rows, err := m.queries.ListJobSecretNames(ctx, secretsdb.ListJobSecretNamesParams{WorkspaceID: wid, JobID: in.ID})
 	if err != nil {
 		return nil, fmt.Errorf("failed to load job secrets: %w", err)
 	}
@@ -256,8 +256,9 @@ func (m *Module) getJobSecrets(ctx context.Context, in *idInput) (*jobSecretsOut
 }
 
 type setJobSecretsInput struct {
-	ID   string `path:"id"`
-	Body []JobSecret
+	ID string `path:"id"`
+	// Each mapping copies the secret's value into the environment of a run, so without a limit one large secret could fill the memory
+	Body []JobSecret `maxItems:"100"`
 }
 
 func (m *Module) setJobSecrets(ctx context.Context, in *setJobSecretsInput) (*jobSecretsOutput, error) {

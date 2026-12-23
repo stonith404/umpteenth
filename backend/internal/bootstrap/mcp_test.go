@@ -5,6 +5,7 @@ package bootstrap
 import (
 	"bytes"
 	"encoding/json"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -201,6 +202,15 @@ func TestMCPCreatesAndReadsAJob(t *testing.T) {
 	text, isError = call(t, session, "get_job_secrets", map[string]any{"id": job.ID})
 	require.False(t, isError, text)
 	assert.Equal(t, "[]", text)
+
+	// One large secret mapped many times would fill the memory of the server
+	mappings := make([]map[string]any, 101)
+	for i := range mappings {
+		mappings[i] = map[string]any{"secretId": "s", "envName": fmt.Sprintf("S%d", i)}
+	}
+	text, isError = call(t, session, "set_job_secrets", map[string]any{"id": job.ID, "body": mappings})
+	require.True(t, isError)
+	assert.Contains(t, text, "length <= 100")
 
 	// The job was created as the token's creator in the token's workspace
 	var workspaceID string

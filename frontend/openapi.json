@@ -6716,6 +6716,7 @@
 								"items": {
 									"$ref": "#/components/schemas/JobSecret"
 								},
+								"maxItems": 100,
 								"type": ["array", "null"]
 							}
 						}

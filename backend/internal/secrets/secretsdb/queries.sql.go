@@ -100,6 +100,45 @@ func (q *Queries) GetSecretByName(ctx context.Context, arg GetSecretByNameParams
 	return i, err
 }
 
+const listJobSecretNames = `-- name: ListJobSecretNames :many
+SELECT js.env_name, s.id, s.name FROM job_secrets js JOIN secrets s ON s.id = js.secret_id
+WHERE s.workspace_id = $1 AND js.job_id = $2 ORDER BY js.env_name
+`
+
+type ListJobSecretNamesParams struct {
+	WorkspaceID string
+	JobID       string
+}
+
+type ListJobSecretNamesRow struct {
+	EnvName string
+	ID      string
+	Name    string
+}
+
+func (q *Queries) ListJobSecretNames(ctx context.Context, arg ListJobSecretNamesParams) ([]ListJobSecretNamesRow, error) {
+	rows, err := q.db.QueryContext(ctx, listJobSecretNames, arg.WorkspaceID, arg.JobID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListJobSecretNamesRow{}
+	for rows.Next() {
+		var i ListJobSecretNamesRow
+		if err := rows.Scan(&i.EnvName, &i.ID, &i.Name); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listJobSecrets = `-- name: ListJobSecrets :many
 SELECT js.env_name, s.id, s.name, s.value_enc FROM job_secrets js JOIN secrets s ON s.id = js.secret_id
 WHERE s.workspace_id = $1 AND js.job_id = $2 ORDER BY js.env_name

@@ -102,7 +102,7 @@ Each row hands one secret to the job's runs as an environment variable ([Sandbox
 
 | Control | Default | Effect |
 |---|---|---|
-| **Add secret** | No secrets | Adds a row that maps a secret to an environment variable |
+| **Add secret** | No secrets | Adds a row that maps a secret to an environment variable, up to 100 per job |
 | **Secret** | **Pick a secret** | One of the secrets under **Settings → Secrets** |
 | **Environment variable** | Suggested from the secret's name, so `github-token` becomes `GITHUB_TOKEN` | Letters, digits and underscores, not starting with a digit, and each name once per job |
 
