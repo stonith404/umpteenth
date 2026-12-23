@@ -4,7 +4,6 @@
 	"private": true,
 	"type": "module",
 	"scripts": {
-		"preinstall": "npx only-allow pnpm",
 		"dev": "vite dev --port 3000",
 		"build": "vite build && node scripts/keep-embed-placeholder.mjs",
 		"preview": "vite preview --port 3000",

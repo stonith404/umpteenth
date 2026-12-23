@@ -3,7 +3,6 @@
 	"private": true,
 	"type": "module",
 	"scripts": {
-		"preinstall": "npx only-allow pnpm",
 		"test": "playwright test",
 		"eval": "node eval/eval.mjs",
 		"format": "prettier --write .",

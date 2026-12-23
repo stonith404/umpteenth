@@ -3,7 +3,6 @@
 	"private": true,
 	"license": "AGPL-3.0-only",
 	"scripts": {
-		"preinstall": "npx only-allow pnpm",
 		"dev": "pnpm --filter umpteenth-frontend dev",
 		"build": "pnpm --filter umpteenth-frontend build",
 		"check": "pnpm --filter umpteenth-frontend check",
