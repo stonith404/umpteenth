@@ -4,6 +4,7 @@ package providers
 
 import (
 	"context"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -11,6 +12,7 @@ import (
 
 	"github.com/stonith404/umpteenth/backend/internal/apperror"
 	"github.com/stonith404/umpteenth/backend/internal/database"
+	"github.com/stonith404/umpteenth/backend/internal/principal"
 	"github.com/stonith404/umpteenth/backend/internal/providers/providersdb"
 	"github.com/stonith404/umpteenth/backend/internal/testutil"
 )
@@ -52,6 +54,23 @@ func TestDeletedModelsLeaveTheDefaultModels(t *testing.T) {
 	assert.Equal(t, "high", *effort)
 	assert.Nil(t, utilityEffort)
 	assert.Equal(t, "low", *reflectionEffort)
+}
+
+func TestRepeatedStatusesFilterModelsOnce(t *testing.T) {
+	s, db, wid := newTestService(t)
+	testutil.Exec(t, db, `INSERT INTO providers (id, workspace_id, name, kind, created_at) VALUES ('p1', $1, 'P', 'openai', 1)`, wid)
+	testutil.Exec(t, db, `INSERT INTO models (id, workspace_id, provider_id, model, enabled, unlisted_at, created_at) VALUES ('on', $1, 'p1', 'on', TRUE, NULL, 1), ('off', $1, 'p1', 'off', FALSE, NULL, 1), ('gone', $1, 'p1', 'gone', TRUE, 1, 1)`, wid)
+	m := &Module{service: s, deps: Dependencies{DB: db}}
+	ctx := principal.WithPrincipal(t.Context(), principal.Principal{WorkspaceID: wid})
+
+	// One condition per repetition would nest deeper than SQLite allows, and leave Postgres with a large prepared statement for every length
+	out, err := m.listModels(ctx, &listModelsInput{Status: strings.Repeat("enabled,disabled,", 2000)})
+	require.NoError(t, err)
+	var ids []string
+	for _, item := range out.Body.Items {
+		ids = append(ids, item.ID)
+	}
+	assert.ElementsMatch(t, []string{"on", "off"}, ids)
 }
 
 // allowAllEgress is an egress guard that lets every URL through

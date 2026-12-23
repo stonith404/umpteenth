@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/url"
+	"slices"
 	"strings"
 	"time"
 
@@ -400,6 +401,9 @@ func (m *Module) listModels(ctx context.Context, in *listModelsInput) (*httpserv
 		}
 		conds = append(conds, cond)
 	}
+	// Repeated statuses count once and their order doesn't matter, since the database keeps every distinct statement prepared
+	slices.Sort(conds)
+	conds = slices.Compact(conds)
 	if len(conds) > 0 {
 		q.Where("(" + strings.Join(conds, " OR ") + ")")
 	}
