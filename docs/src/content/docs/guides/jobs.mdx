@@ -102,7 +102,7 @@ Turning the switch back on makes the next run Scripted again if the playbook has
 Job state is a set of key-value strings a job keeps between runs, such as the last item it reported.
 Runs fill it without you asking: the agent saves what the next run needs to skip finished work or spot a change, like the newest item handled or the IDs already reported.
 
-The **State** tab lists every entry.
+The **State** tab lists every entry, and its search covers the keys and the first 1,000 characters of each value.
 Add one with **Add entry**, and edit or delete one from its row's **⋯** menu.
 Runs can't delete keys, so this tab and the API are the only places to remove one.
 Deleting the key a watcher compares against, for example, makes its next run behave like its first.

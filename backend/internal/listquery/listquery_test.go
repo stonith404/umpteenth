@@ -194,6 +194,43 @@ func TestRunPagesOnBothEngines(t *testing.T) {
 	require.Empty(t, ids)
 }
 
+func TestSearchesLeaveConnectionsToEverythingElse(t *testing.T) {
+	db := testutil.NewDatabaseForTest(t)
+	testutil.SeedWorkspace(t, db)
+	workspaces := &Spec{Select: "SELECT id FROM workspaces", From: "FROM workspaces", Sorts: map[string]string{"id": "id"}, DefaultSort: "id", Search: []string{"name"}}
+	run := func(ctx context.Context, search string, scan func()) error {
+		_, _, err := Run(ctx, db, New(workspaces), Params{Search: search}, func(*sql.Rows) (int, error) {
+			scan()
+			return 0, nil
+		})
+		return err
+	}
+
+	// Two searches are under way
+	started, finish, done := make(chan struct{}), make(chan struct{}), make(chan error)
+	for range 2 {
+		go func() {
+			done <- run(t.Context(), "test", func() {
+				started <- struct{}{}
+				<-finish
+			})
+		}()
+		<-started
+	}
+
+	// A third one waits for its turn, while a list without a search doesn't
+	ctx, cancel := context.WithTimeout(t.Context(), 50*time.Millisecond)
+	defer cancel()
+	require.ErrorIs(t, run(ctx, "test", func() {}), context.DeadlineExceeded)
+	require.NoError(t, run(t.Context(), "", func() {}))
+
+	// A finished search makes room for the next
+	close(finish)
+	require.NoError(t, <-done)
+	require.NoError(t, <-done)
+	require.NoError(t, run(t.Context(), "test", func() {}))
+}
+
 func TestSplitCSV(t *testing.T) {
 	require.Equal(t, []string{"a", "b"}, SplitCSV(" a, ,b,"))
 	require.Nil(t, SplitCSV(""))

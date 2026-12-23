@@ -464,8 +464,9 @@ var stateSpec = &listquery.Spec{
 	From:        "FROM job_state s",
 	Sorts:       map[string]string{"key": "s.key", "updatedAt": "s.updated_at"},
 	DefaultSort: "key",
-	Search:      []string{"s.key", "s.value"},
-	TieBreaker:  "s.key",
+	// Only the start of a value is searched, since matching a long pattern against all 16 MiB a job's state can hold takes the database several seconds
+	Search:     []string{"s.key", "substr(s.value, 1, 1000)"},
+	TieBreaker: "s.key",
 }
 
 type listStateInput struct {

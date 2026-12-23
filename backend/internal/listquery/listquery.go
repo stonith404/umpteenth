@@ -237,11 +237,25 @@ type Querier interface {
 	QueryRowContext(ctx context.Context, query string, args ...any) *sql.Row
 }
 
+// searches holds one entry per free-text search that is running
+// A search compares every character of the rows it goes over, so without a limit a few slow ones take every database connection, down to those of the health checks that keep the server up
+var searches = make(chan struct{}, 2)
+
 // Run executes the page and count queries and scans each row with scan
 func Run[T any](ctx context.Context, db Querier, b *Builder, p Params, scan func(rows *sql.Rows) (T, error)) ([]T, int64, error) {
 	q, err := b.build(p)
 	if err != nil {
 		return nil, 0, err
+	}
+
+	// A search waits for its turn
+	if strings.TrimSpace(p.Search) != "" {
+		select {
+		case searches <- struct{}{}:
+			defer func() { <-searches }()
+		case <-ctx.Done():
+			return nil, 0, ctx.Err()
+		}
 	}
 
 	var total int64

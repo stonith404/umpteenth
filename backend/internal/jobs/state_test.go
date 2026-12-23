@@ -16,7 +16,9 @@ import (
 
 	"github.com/stonith404/umpteenth/backend/internal/apperror"
 	"github.com/stonith404/umpteenth/backend/internal/database"
+	"github.com/stonith404/umpteenth/backend/internal/httpserver"
 	"github.com/stonith404/umpteenth/backend/internal/jobs/jobsdb"
+	"github.com/stonith404/umpteenth/backend/internal/principal"
 	"github.com/stonith404/umpteenth/backend/internal/runner"
 	"github.com/stonith404/umpteenth/backend/internal/testutil"
 )
@@ -213,4 +215,18 @@ func TestStateWritesWithABaseRefuseChangedEntries(t *testing.T) {
 	_, found, err := store.Get(ctx, "seen")
 	require.NoError(t, err)
 	require.False(t, found)
+}
+
+func TestStateSearchReadsOnlyTheStartOfAValue(t *testing.T) {
+	m, _, db := newTestModule(t)
+	wid := testutil.SeedWorkspace(t, db)
+	jobID := testutil.SeedJob(t, db, wid, ConcurrencySkip)
+	fillState(t, db, jobID, "k", 1, "Start"+strings.Repeat("ü", 2000)+"End")
+	ctx := principal.WithPrincipal(t.Context(), principal.Principal{WorkspaceID: wid})
+
+	for term, want := range map[string]int{"start": 1, "k000": 1, "end": 0} {
+		out, err := m.listState(ctx, &listStateInput{ID: jobID, ListParams: httpserver.ListParams{Search: term}})
+		require.NoError(t, err)
+		assert.Len(t, out.Body.Items, want, term)
+	}
 }
