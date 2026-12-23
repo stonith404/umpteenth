@@ -21,9 +21,11 @@ const (
 	outputHead = 8_000
 	outputTail = 22_000
 	// read_file reads at most this many bytes of a file
-	maxReadBytes    = 2 << 20
-	defaultReadRows = 2000
-	maxLineChars    = 2000
+	maxReadBytes = 2 << 20
+	// One read_file result holds at most about this much text, since line numbers make a file of short lines many times its size
+	maxReadResultBytes = 256 << 10
+	defaultReadRows    = 2000
+	maxLineChars       = 2000
 )
 
 // OutputSink receives live command output for the UI
@@ -180,27 +182,36 @@ func (t *readFileTool) Run(ctx context.Context, call llm.ToolCall) Result {
 		return Errorf("%s looks like a binary file; inspect it with bash instead.", args.Path)
 	}
 
-	lines := strings.Split(string(content), "\n")
+	// Lines are counted and walked in place, since a slice of a large file's lines takes many times the file
+	total := bytes.Count(content, []byte("\n")) + 1
 	offset := max(args.Offset, 1)
 	limit := args.Limit
 	if limit <= 0 {
 		limit = defaultReadRows
 	}
-	if offset > len(lines) {
-		return Result{Content: fmt.Sprintf("[the file has only %d lines]", len(lines))}
+	if offset > total {
+		return Result{Content: fmt.Sprintf("[the file has only %d lines]", total)}
 	}
 
-	end := min(offset-1+limit, len(lines))
+	// end is the last line shown
+	end := 0
 	var b strings.Builder
-	for i := offset - 1; i < end; i++ {
-		line := lines[i]
-		if len(line) > maxLineChars {
-			line = line[:maxLineChars] + " [line truncated]"
+	for line := range bytes.SplitSeq(content, []byte("\n")) {
+		end++
+		if end < offset {
+			continue
 		}
-		fmt.Fprintf(&b, "%6d\t%s\n", i+1, line)
+		note := ""
+		if len(line) > maxLineChars {
+			line, note = line[:maxLineChars], " [line truncated]"
+		}
+		fmt.Fprintf(&b, "%6d\t%s%s\n", end, line, note)
+		if end-offset+1 >= limit || b.Len() >= maxReadResultBytes {
+			break
+		}
 	}
-	if end < len(lines) {
-		fmt.Fprintf(&b, "[showing lines %d-%d of %d; use offset to read more]", offset, end, len(lines))
+	if end < total {
+		fmt.Fprintf(&b, "[showing lines %d-%d of %d; use offset to read more]", offset, end, total)
 	}
 	return Result{Content: b.String()}
 }

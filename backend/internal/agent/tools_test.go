@@ -5,6 +5,7 @@ package agent
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"slices"
 	"strings"
 	"testing"
@@ -73,4 +74,26 @@ func TestEditFileRejectsResultsLargerThanTheReadLimit(t *testing.T) {
 	require.False(t, res.IsError, res.Content)
 	require.True(t, ok)
 	assert.Len(t, written, maxReadBytes/2)
+}
+
+func TestReadFileBoundsItsResult(t *testing.T) {
+	// Line numbers make a file of empty lines eight times its size
+	adapter := sandboxfake.New()
+	adapter.OnFunc(func(cmd []string) bool { return slices.Contains(cmd, "ump-read") }, sandboxfake.Reply{Stdout: strings.Repeat("\n", maxReadBytes)}.Handler())
+	sb, err := adapter.Create(context.Background(), sandbox.Spec{Image: "img"})
+	require.NoError(t, err)
+	tool := &readFileTool{&SandboxTools{Sandbox: sb, User: sandbox.UserAgent}}
+
+	res := tool.Run(context.Background(), llm.ToolCall{Args: json.RawMessage(`{"path":"f.txt","offset":11,"limit":5000000}`)})
+	require.False(t, res.IsError, res.Content)
+	assert.Less(t, len(res.Content), maxReadResultBytes+maxLineChars)
+
+	// The footer names the last line shown, so the next read can go on from there
+	assert.True(t, strings.HasPrefix(res.Content, "    11\t\n"))
+	shown := strings.Count(res.Content, "\n")
+	assert.True(t, strings.HasSuffix(res.Content, fmt.Sprintf("\n[showing lines 11-%d of %d; use offset to read more]", 10+shown, maxReadBytes+1)))
+
+	// A limit within the bound is kept exactly
+	res = tool.Run(context.Background(), llm.ToolCall{Args: json.RawMessage(`{"path":"f.txt","offset":2097152,"limit":2}`)})
+	assert.Equal(t, "2097152\t\n2097153\t\n", res.Content)
 }
