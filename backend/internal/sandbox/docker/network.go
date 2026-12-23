@@ -21,6 +21,7 @@ import (
 	"github.com/docker/docker/api/types/container"
 	"github.com/docker/docker/api/types/filters"
 	"github.com/docker/docker/api/types/network"
+	"github.com/docker/docker/api/types/versions"
 
 	"github.com/stonith404/umpteenth/backend/internal/sandbox"
 	"github.com/stonith404/umpteenth/backend/internal/sandbox/umpbin"
@@ -70,9 +71,30 @@ func (a *Adapter) verifyUnrestricted(ctx context.Context, name string) error {
 
 // createNetwork creates an internal run network, accepting an existing one only if this instance created it for the same run
 func (a *Adapter) createNetwork(ctx context.Context, name string, labels map[string]string) error {
-	// IPv6 stays off even where the engine enables it by default, since inhibit_ipv4 only keeps the host's IPv4 address off a bridge
-	opts := network.CreateOptions{Driver: "bridge", Internal: true, Labels: labels, EnableIPv6: new(false), Options: networkOptions()}
-	_, err := a.cli.NetworkCreate(ctx, name, opts)
+	// Docker otherwise gives the host the gateway address on the bridge, through which sandboxes would reach every service the Docker host listens on
+	// Containers on the network, such as the relay or this replica's container, stay reachable without it
+	opts := network.CreateOptions{Driver: "bridge", Internal: true, Labels: labels, EnableIPv6: new(true), Options: map[string]string{
+		"com.docker.network.bridge.inhibit_ipv4":      "true",
+		"com.docker.network.bridge.gateway_mode_ipv6": "isolated",
+	}}
+
+	// Even without IPv6 the host keeps a link-local address on the bridge, which raw packets of a build step or a root job reach, and only the isolated mode of Docker 28 takes it away
+	// Older releases ignore the mode or refuse it, so they never see it
+	isolates := versions.GreaterThanOrEqualTo(a.cli.ClientVersion(), "1.48")
+	var err error
+	if isolates {
+		_, err = a.cli.NetworkCreate(ctx, name, opts)
+	}
+
+	// A host without IPv6 can't create such a network, and has no link-local address to take away either
+	if !isolates || (err != nil && !isConflict(err)) {
+		if err != nil {
+			a.log.DebugContext(ctx, "Creating a sandbox network without IPv6", "network", name, "error", err)
+		}
+		opts.EnableIPv6 = new(false)
+		delete(opts.Options, "com.docker.network.bridge.gateway_mode_ipv6")
+		_, err = a.cli.NetworkCreate(ctx, name, opts)
+	}
 	if err == nil {
 		a.forgetContainerRanges()
 		return nil
@@ -84,16 +106,6 @@ func (a *Adapter) createNetwork(ctx context.Context, name string, labels map[str
 		}
 	}
 	return fmt.Errorf("failed to create network %s: %w", name, err)
-}
-
-// inhibitIPv4Option is the bridge driver option that leaves the host side of a bridge without an IPv4 address
-const inhibitIPv4Option = "com.docker.network.bridge.inhibit_ipv4"
-
-// networkOptions returns the driver options createNetwork creates a network with
-func networkOptions() map[string]string {
-	// Docker otherwise gives the host the gateway address on the bridge, through which sandboxes would reach every service the Docker host listens on
-	// Containers on the network, such as the relay or this replica's container, stay reachable without it
-	return map[string]string{inhibitIPv4Option: "true"}
 }
 
 // reusableNetwork reports whether an existing network was created by this instance for the same run
@@ -236,21 +248,25 @@ func (a *Adapter) connectBroker(ctx context.Context, runNet string) (netip.Addr,
 		return netip.Addr{}, fmt.Errorf("the engine reports no address of the broker on %s", runNet)
 	}
 
-	// In container mode this replica now has an address sandboxes can reach, which only the broker may answer on
+	// In container mode this replica now has addresses sandboxes can reach, which only the broker may answer on
 	if containerMode {
-		a.markSandboxFacing(runNet, addr)
+		addrs := []netip.Addr{addr}
+		if prefix, parseErr := netip.ParsePrefix(joined.IPv6Address); parseErr == nil {
+			addrs = append(addrs, prefix.Addr())
+		}
+		a.markSandboxFacing(runNet, addrs)
 	}
 	return addr, nil
 }
 
-// markSandboxFacing remembers this replica's address on a run network
-func (a *Adapter) markSandboxFacing(runNet string, addr netip.Addr) {
+// markSandboxFacing remembers this replica's addresses on a run network
+func (a *Adapter) markSandboxFacing(runNet string, addrs []netip.Addr) {
 	a.stateMu.Lock()
 	defer a.stateMu.Unlock()
 	if a.sandboxFacing == nil {
-		a.sandboxFacing = map[string]netip.Addr{}
+		a.sandboxFacing = map[string][]netip.Addr{}
 	}
-	a.sandboxFacing[runNet] = addr
+	a.sandboxFacing[runNet] = addrs
 }
 
 // loadSandboxFacing finds this replica's addresses on run networks it was attached to before it started, which Docker keeps across restarts
@@ -269,9 +285,13 @@ func (a *Adapter) loadSandboxFacing(ctx context.Context) {
 		if !strings.HasPrefix(name, runNetworkPrefix) || ep == nil {
 			continue
 		}
-		if addr, err := netip.ParseAddr(ep.IPAddress); err == nil {
-			a.markSandboxFacing(name, addr)
+		var addrs []netip.Addr
+		for _, own := range []string{ep.IPAddress, ep.GlobalIPv6Address} {
+			if addr, err := netip.ParseAddr(own); err == nil {
+				addrs = append(addrs, addr)
+			}
 		}
+		a.markSandboxFacing(name, addrs)
 	}
 }
 
@@ -281,7 +301,8 @@ func (a *Adapter) SandboxFacing(addr netip.Addr) bool {
 	a.stateMu.Lock()
 	defer a.stateMu.Unlock()
 	for _, own := range a.sandboxFacing {
-		if own == addr {
+		// The kernel gives this replica a link-local address on every network with IPv6, which the engine doesn't report
+		if addr.IsLinkLocalUnicast() || slices.Contains(own, addr) {
 			return true
 		}
 	}

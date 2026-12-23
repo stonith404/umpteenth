@@ -23,6 +23,7 @@ import (
 	"github.com/docker/docker/api/types/container"
 	"github.com/docker/docker/api/types/filters"
 	"github.com/docker/docker/api/types/network"
+	"github.com/docker/docker/api/types/versions"
 	"github.com/docker/docker/api/types/volume"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -361,6 +362,11 @@ func TestRunNetworksKeepSandboxesOffTheHost(t *testing.T) {
 		_, err = sb.Exec(ctx, sandbox.ExecRequest{Cmd: []string{"sh", "-c", fmt.Sprintf("sleep 1; curl --noproxy '*' -s -o /dev/null -w '%%{http_code}' -m 5 http://%s:%d/ || true", subnet.Masked().Addr().Next(), port)}, Stdout: &out})
 		require.NoError(t, err)
 		assert.Equal(t, "000", out.String(), policy)
+
+		// Nor does it have an IPv6 address there, which raw packets of a build step or a root job would reach
+		if versions.GreaterThanOrEqualTo(a.cli.ClientVersion(), "1.48") {
+			runToEnd(t, a, "! grep br-"+runNet.ID[:12]+" /proc/net/if_inet6", &container.HostConfig{NetworkMode: "host"})
+		}
 
 		// The broker still answers on the run network
 		out.Reset()

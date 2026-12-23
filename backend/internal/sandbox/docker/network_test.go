@@ -39,8 +39,11 @@ func TestContainerAddressFailsClosedWithoutTheEngine(t *testing.T) {
 
 func TestSandboxFacingAddresses(t *testing.T) {
 	a := &Adapter{}
-	a.markSandboxFacing("ump-run-1", netip.MustParseAddr("172.30.0.2"))
+	assert.False(t, a.SandboxFacing(netip.MustParseAddr("fe80::1%eth0")), "without a run network, link-local addresses lead to the LAN")
+	a.markSandboxFacing("ump-run-1", []netip.Addr{netip.MustParseAddr("172.30.0.2"), netip.MustParseAddr("fd00:30::2")})
 	assert.True(t, a.SandboxFacing(netip.MustParseAddr("172.30.0.2")))
+	assert.True(t, a.SandboxFacing(netip.MustParseAddr("fd00:30::2")))
+	assert.True(t, a.SandboxFacing(netip.MustParseAddr("fe80::1%eth1")))
 	assert.False(t, a.SandboxFacing(netip.MustParseAddr("172.30.0.3")))
 	assert.False(t, a.SandboxFacing(netip.MustParseAddr("127.0.0.1")))
 }
@@ -60,8 +63,44 @@ func TestContainerIDPatternMatchesEnginePaths(t *testing.T) {
 	}
 }
 
-func TestNetworkOptionsKeepTheHostOffRunNetworks(t *testing.T) {
-	assert.Equal(t, map[string]string{"com.docker.network.bridge.inhibit_ipv4": "true"}, networkOptions())
+func TestRunNetworksGiveTheHostNoAddress(t *testing.T) {
+	const inhibitIPv4, gatewayIPv6 = "com.docker.network.bridge.inhibit_ipv4", "com.docker.network.bridge.gateway_mode_ipv6"
+	isolated := map[string]string{inhibitIPv4: "true", gatewayIPv6: "isolated"}
+	plain := map[string]string{inhibitIPv4: "true"}
+
+	cases := map[string]struct {
+		version string
+		hasIPv6 bool
+		want    []map[string]string
+	}{
+		"Docker 28":              {version: "1.48", hasIPv6: true, want: []map[string]string{isolated}},
+		"Docker 28 without IPv6": {version: "1.48", want: []map[string]string{isolated, plain}},
+		"Docker 27":              {version: "1.47", hasIPv6: true, want: []map[string]string{plain}},
+	}
+	for name, tc := range cases {
+		t.Run(name, func(t *testing.T) {
+			var got []map[string]string
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				var req network.CreateRequest
+				_ = json.NewDecoder(r.Body).Decode(&req)
+				got = append(got, req.Options)
+				assert.Equal(t, req.Options[gatewayIPv6] != "", *req.EnableIPv6)
+				if *req.EnableIPv6 && !tc.hasIPv6 {
+					http.Error(w, `{"message":"Cannot read IPv6 setup for bridge"}`, http.StatusInternalServerError)
+					return
+				}
+				w.WriteHeader(http.StatusCreated)
+				_, _ = w.Write([]byte(`{}`))
+			}))
+			t.Cleanup(srv.Close)
+			cli, err := client.NewClientWithOpts(client.WithHost("tcp://"+strings.TrimPrefix(srv.URL, "http://")), client.WithVersion(tc.version))
+			require.NoError(t, err)
+
+			a := &Adapter{cli: cli, log: slog.New(slog.DiscardHandler)}
+			require.NoError(t, a.createNetwork(t.Context(), "ump-run-1", nil))
+			assert.Equal(t, tc.want, got)
+		})
+	}
 }
 
 func TestReusableNetworkRequiresTheSameRun(t *testing.T) {
@@ -101,11 +140,12 @@ func brokerEngine(t *testing.T, inspectStatus int, endpoints map[string]network.
 }
 
 func TestConnectBrokerMarksTheReplicaAddress(t *testing.T) {
-	a := &Adapter{cfg: Config{Runtime: defaultRuntime}, selfID: "self", cli: brokerEngine(t, http.StatusOK, map[string]network.EndpointResource{"self": {IPv4Address: "172.30.0.2/16"}})}
+	a := &Adapter{cfg: Config{Runtime: defaultRuntime}, selfID: "self", cli: brokerEngine(t, http.StatusOK, map[string]network.EndpointResource{"self": {IPv4Address: "172.30.0.2/16", IPv6Address: "fd00:30::2/64"}})}
 	addr, err := a.connectBroker(t.Context(), "ump-run-1")
 	require.NoError(t, err)
 	assert.Equal(t, netip.MustParseAddr("172.30.0.2"), addr)
 	assert.True(t, a.SandboxFacing(addr))
+	assert.True(t, a.SandboxFacing(netip.MustParseAddr("fd00:30::2")))
 }
 
 // A successful connect alone leaves the server without the address it refuses everything but the broker on

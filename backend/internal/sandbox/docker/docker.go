@@ -134,7 +134,7 @@ type Adapter struct {
 	// runtimeErr is why the configured custom runtime can't host sandboxes, found by the probe in Prepare
 	runtimeErr error
 	// sandboxFacing holds this replica's own addresses on run networks, which only the broker may be reached on
-	sandboxFacing map[string]netip.Addr
+	sandboxFacing map[string][]netip.Addr
 
 	// containers caches the engine's network ranges for ContainerAddress
 	containers containerRanges
