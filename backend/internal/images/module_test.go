@@ -310,12 +310,12 @@ func TestWaitingForABuildSlotTakesAnImageThatGotReadyMeanwhile(t *testing.T) {
 	h.fillOwnerLimit(t, database.Now())
 
 	// Someone else's rebuild of the same Dockerfile finishes while the run waits for its turn
-	var ready imagesdb.Image
+	ready := make(chan imagesdb.Image, 1)
 	_, id, err := h.m.ResolveImage(t.Context(), h.job(), func() {
-		time.AfterFunc(waitPoll/2, func() { ready = h.seedReadyImage(t, database.Now()) })
+		time.AfterFunc(waitPoll/2, func() { ready <- h.seedReadyImage(t, database.Now()) })
 	})
 	require.NoError(t, err)
-	assert.Equal(t, ready.ID, id)
+	assert.Equal(t, (<-ready).ID, id)
 }
 
 func TestBuildsThatLostTheirTaskGiveTheirSlotBack(t *testing.T) {
