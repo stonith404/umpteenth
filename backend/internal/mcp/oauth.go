@@ -85,6 +85,8 @@ type OAuthLoginRequest struct {
 	RedirectURL string
 	// Client is used instead of dynamic client registration when it has an ID
 	Client OAuthClient
+	// Issuer is the authorization server Client was registered with
+	Issuer string
 	// Scopes replace the discovered scopes when set
 	Scopes []string
 	// WithoutScopes requests no scopes, which is the second attempt after a provider rejected the discovered ones
@@ -424,6 +426,14 @@ func (m *Manager) BeginOAuthLogin(ctx context.Context, req OAuthLoginRequest) (s
 func (m *Manager) resolveClient(ctx context.Context, meta *OAuthMetadata, req OAuthLoginRequest) (OAuthClient, error) {
 	// A configured client without a secret is a public client, otherwise the secret goes where the server prefers it
 	if req.Client.ID != "" {
+		// The MCP server names the authorization server, so without this check it could name its own and receive the client's secret and codes
+		if req.Issuer == "" {
+			return OAuthClient{}, fmt.Errorf("the server asks to log in at %s, so if that is where you registered the OAuth client, enter it as the client's issuer", meta.Issuer)
+		}
+		if !issuersEqual(meta.Issuer, req.Issuer) {
+			return OAuthClient{}, fmt.Errorf("the server asks to log in at %s, but the OAuth client belongs to %s", meta.Issuer, req.Issuer)
+		}
+
 		client := req.Client
 		switch {
 		case client.Secret == "":

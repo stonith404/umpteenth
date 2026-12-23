@@ -2304,6 +2304,11 @@
 						"maxLength": 2000,
 						"type": "string"
 					},
+					"issuer": {
+						"description": "The authorization server the client is registered with, which logins need along with the client ID, since a server that names another one never gets the client",
+						"maxLength": 2000,
+						"type": "string"
+					},
 					"omitResource": {
 						"description": "Leave the RFC 8707 resource parameter out of the login, for authorization servers like Entra ID that reject the one the server advertises",
 						"type": "boolean"

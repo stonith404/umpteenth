@@ -294,10 +294,26 @@ func TestConfiguredClientSkipsRegistration(t *testing.T) {
 	_, _, err := m.BeginOAuthLogin(t.Context(), OAuthLoginRequest{ServerURL: srv.URL + "/mcp", RedirectURL: "https://app.example.com/cb"})
 	require.ErrorContains(t, err, "client ID")
 
-	creds := login(t, m, srv.URL+"/mcp", OAuthLoginRequest{Client: OAuthClient{ID: "preregistered"}, Scopes: []string{"write"}})
+	creds := login(t, m, srv.URL+"/mcp", OAuthLoginRequest{Client: OAuthClient{ID: "preregistered"}, Issuer: as.URL, Scopes: []string{"write"}})
 	require.Equal(t, "preregistered", creds.Client.ID)
 	require.Equal(t, "write offline_access", as.LastAuthorize().Get("scope"))
 	require.Zero(t, as.Clients())
+}
+
+func TestConfiguredClientOnlyGoesToItsIssuer(t *testing.T) {
+	as := mcptest.NewAuthServer(t)
+	srv := mcptest.NewProtectedServer(t, as)
+	m := NewManager(egress.New(true))
+	req := OAuthLoginRequest{ServerURL: srv.URL + "/mcp", RedirectURL: "https://app.example.com/cb", Client: OAuthClient{ID: "preregistered", Secret: "s3cret"}}
+
+	// A client without an issuer isn't used either, and the error names the authorization server so whoever registered the client can confirm it
+	_, _, err := m.BeginOAuthLogin(t.Context(), req)
+	require.ErrorContains(t, err, "asks to log in at "+as.URL)
+
+	// The MCP server picks its authorization server, so naming one the client doesn't belong to must not start a login there
+	req.Issuer = "https://idp.example.com"
+	_, _, err = m.BeginOAuthLogin(t.Context(), req)
+	require.ErrorContains(t, err, "belongs to https://idp.example.com")
 }
 
 func TestLoginWithoutScopesRequestsNone(t *testing.T) {

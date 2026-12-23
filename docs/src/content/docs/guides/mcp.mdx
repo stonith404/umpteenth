@@ -114,9 +114,16 @@ For those, register an OAuth app with the provider yourself:
 3. Enter the app's **Client ID**.
    If the app has a client secret, store it under **Settings → Secrets** and enter a reference such as `{{secret:CLIENT_SECRET}}` as the **Client secret**.
 
-4. Click **Save**, then **Log in**.
+4. Enter the provider's issuer URL as the **Issuer**, such as `https://login.microsoftonline.com/<tenant id>/v2.0` for Entra ID.
+
+5. Click **Save**, then **Log in**.
 
 </Steps>
+
+The MCP server tells Umpteenth where to log in, and a malicious one could name a login server of its own to obtain your client's secret.
+Umpteenth therefore only uses the client if the MCP server names the **Issuer** you entered.
+If you leave it empty, **Log in** fails with `the server asks to log in at <issuer>`.
+Enter that URL only if it belongs to the provider you registered the app with.
 
 Fill in **Scopes** there to request other scopes than the ones the server asks for.
 

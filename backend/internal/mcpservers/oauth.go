@@ -47,6 +47,7 @@ const (
 type oauthConfig struct {
 	ClientID     string   `json:"clientId,omitempty" maxLength:"500" doc:"A client registered with the authorization server beforehand, for servers without dynamic client registration"`
 	ClientSecret string   `json:"clientSecret,omitempty" maxLength:"2000" doc:"The client's secret, may reference a secret as {{secret:NAME}}"`
+	Issuer       string   `json:"issuer,omitempty" maxLength:"2000" doc:"The authorization server the client is registered with, which logins need along with the client ID, since a server that names another one never gets the client"`
 	Scopes       []string `json:"scopes,omitempty" maxItems:"50" doc:"Scopes to request instead of the ones the server advertises"`
 	// OmitResource turns off a check that stops a malicious server from obtaining tokens for other APIs, so it's never changed automatically
 	OmitResource bool `json:"omitResource,omitempty" doc:"Leave the RFC 8707 resource parameter out of the login, for authorization servers like Entra ID that reject the one the server advertises"`
@@ -141,7 +142,7 @@ func (m *Module) beginLogin(ctx context.Context, workspaceID, userID string, s m
 	// Discovery, client registration and the authorization URL all come from the engine
 	authURL, login, err := m.manager.BeginOAuthLogin(ctx, mcp.OAuthLoginRequest{
 		ServerURL: deref(s.Url), Headers: headers, RedirectURL: m.callbackURL(s.ID),
-		Client: mcp.OAuthClient{ID: oc.ClientID, Secret: secret}, Scopes: oc.Scopes, WithoutScopes: withoutScopes,
+		Client: mcp.OAuthClient{ID: oc.ClientID, Secret: secret}, Issuer: oc.Issuer, Scopes: oc.Scopes, WithoutScopes: withoutScopes,
 		WithoutResource: oc.OmitResource,
 	})
 	if errors.Is(err, mcp.ErrOAuthUnsupported) {
@@ -467,6 +468,7 @@ func validateOAuth(b *serverBody) error {
 		return nil
 	}
 	b.OAuth.ClientID = strings.TrimSpace(b.OAuth.ClientID)
+	b.OAuth.Issuer = strings.TrimSpace(b.OAuth.Issuer)
 	if b.OAuth.ClientSecret != "" && b.OAuth.ClientID == "" {
 		return apperror.InvalidField("oauth.clientSecret", "required", "needs a client ID")
 	}

@@ -52,6 +52,7 @@
 	let headers = $state<KeyValueEntry[]>([]);
 	let oauthClientId = $state('');
 	let oauthClientSecret = $state('');
+	let oauthIssuer = $state('');
 	let oauthScopes = $state<string[]>([]);
 	let oauthSendResource = $state(true);
 	let oauthOpen = $state(false);
@@ -75,6 +76,7 @@
 			headers = recordToEntries(server?.headers);
 			oauthClientId = server?.oauth.clientId ?? '';
 			oauthClientSecret = server?.oauth.clientSecret ?? '';
+			oauthIssuer = server?.oauth.issuer ?? '';
 			oauthScopes = [...(server?.oauth.scopes ?? [])];
 			oauthSendResource = !server?.oauth.omitResource;
 			oauthOpen = !!oauthClientId || oauthScopes.length > 0 || !oauthSendResource;
@@ -133,6 +135,7 @@
 			oauth: {
 				clientId: oauthClientId.trim() || undefined,
 				clientSecret: oauthClientSecret.trim() || undefined,
+				issuer: oauthIssuer.trim() || undefined,
 				scopes: oauthScopes.map((s) => s.trim()).filter(Boolean),
 				omitResource: !oauthSendResource || undefined
 			}
@@ -345,6 +348,23 @@
 										{/if}
 									</Field.Field>
 								</div>
+								<Field.Field>
+									<Field.Label for="mcp-oauth-issuer" optional={!oauthClientId.trim()}
+										>Issuer</Field.Label
+									>
+									<Input
+										id="mcp-oauth-issuer"
+										bind:value={oauthIssuer}
+										type="url"
+										maxlength={2000}
+										mono
+										placeholder="https://login.example.com"
+									/>
+									<Field.Description>
+										The authorization server you registered the client with. A client ID only works
+										with it, so a malicious server can't obtain the client by naming another one.
+									</Field.Description>
+								</Field.Field>
 								{#if server?.auth.callbackUrl}
 									<Field.Field>
 										<Field.Label>Callback URL</Field.Label>
