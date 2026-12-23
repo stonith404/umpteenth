@@ -38,6 +38,11 @@ func init() {
 		Internal: true,
 		Run:      runCheckDirs,
 	})
+	register("check-self", command{
+		Summary:  "Fail if the image lets the agent replace the ump binary",
+		Internal: true,
+		Run:      runCheckSelf,
+	})
 }
 
 // runInstall copies the running binary, which lets an init container hand ump to a sandbox whose image doesn't have it
@@ -62,6 +67,15 @@ func runCheckDirs(dirs []string) int {
 			errorf("check-dirs", "%v", err)
 			return 1
 		}
+	}
+	return 0
+}
+
+// runCheckSelf makes sure the agent can't put a binary of its own in this one's place, which gets the credentials of the stdio MCP servers it starts
+func runCheckSelf([]string) int {
+	if path := agentControls(os.Args[0]); path != "" {
+		errorf("check-self", "the image lets the agent replace %s, because %s is a link or uid %d can write to it; make it a plain directory that only root can write to", os.Args[0], path, agentUID)
+		return 1
 	}
 	return 0
 }

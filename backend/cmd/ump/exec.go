@@ -191,28 +191,28 @@ func trustedPath(path string) string {
 	var trusted []string
 	for _, dir := range filepath.SplitList(path) {
 		dir, err := filepath.EvalSymlinks(dir)
-		if err == nil && filepath.IsAbs(dir) && !agentControls(dir) {
+		if err == nil && filepath.IsAbs(dir) && agentControls(dir) == "" {
 			trusted = append(trusted, dir)
 		}
 	}
 	return strings.Join(trusted, string(filepath.ListSeparator))
 }
 
-// agentControls reports whether the agent may write to a path or replace it or a directory above it
-func agentControls(path string) bool {
+// agentControls returns what lets the agent write to a path or replace it, which is the path or a directory above it, or nothing
+func agentControls(path string) string {
 	for p := path; ; p = filepath.Dir(p) {
 		info, err := os.Lstat(p) // #nosec G703 -- only looks at who may write to the path
 		if err != nil {
-			return true
+			return p
 		}
 		// Nobody can replace what belongs to someone else in a sticky directory such as /tmp
 		perm := info.Mode().Perm()
 		open := perm&0o002 != 0 && (p == path || info.Mode()&fs.ModeSticky == 0)
 		if st, ok := info.Sys().(*syscall.Stat_t); !ok || st.Uid == agentUID || (st.Gid == agentUID && perm&0o020 != 0) || open {
-			return true
+			return p
 		}
 		if p == "/" {
-			return false
+			return ""
 		}
 	}
 }

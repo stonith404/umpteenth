@@ -615,6 +615,24 @@ func TestAnImageCannotLeadRootIntoAHostFolder(t *testing.T) {
 	assert.Equal(t, ".\n./bin\n./folders\n./folders/data\n", out.String())
 }
 
+func TestAnImageCannotLetTheAgentReplaceUmp(t *testing.T) {
+	requireEngine(t)
+	t.Cleanup(func() { cleanupTestResources(t) })
+	a := newTestAdapter(t)
+	ctx := t.Context()
+	for _, step := range []string{"chown 1000:1000 /usr/local", "install -d -o 1000 /srv/bin && rm -rf /usr/local/bin && ln -s /srv/bin /usr/local/bin"} {
+		spec := sandbox.Spec{Image: committedImage(t, a, step), Network: sandbox.NetworkNone, TTL: time.Hour}
+		_, err := a.Create(ctx, spec)
+		require.ErrorContains(t, err, "the image lets the agent replace /usr/local/bin/ump", step)
+
+		// A job that runs as root has nothing to protect from its agent
+		spec.AgentUser = sandbox.UserRoot
+		sb, err := a.Create(ctx, spec)
+		require.NoError(t, err, step)
+		require.NoError(t, a.Destroy(ctx, sb.ID()))
+	}
+}
+
 // committedImage makes an image from what a script run as root changes in the default one
 func committedImage(t *testing.T, a *Adapter, script string) string {
 	t.Helper()

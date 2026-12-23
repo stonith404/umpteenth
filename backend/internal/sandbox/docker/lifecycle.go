@@ -4,7 +4,9 @@ import (
 	"archive/tar"
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
+	"io"
 	"path"
 	"slices"
 	"strconv"
@@ -185,6 +187,19 @@ func (a *Adapter) startContainer(ctx context.Context, spec sandbox.Spec, runNet 
 
 	if err := a.cli.ContainerStart(ctx, created.ID, container.StartOptions{}); err != nil {
 		return "", fmt.Errorf("failed to start the sandbox container: %w", err)
+	}
+
+	// Refuse an image that gives ump's directory to the agent before any code of the job runs, unless the agent is root anyway
+	if spec.AgentUser != sandbox.UserRoot {
+		sb := &containerSandbox{a: a, id: created.ID, agentUser: spec.AgentUser}
+		stderr := &sandbox.CappedBuffer{Max: sandbox.MaxUmpStderr}
+		code, err := sb.run(ctx, []string{sandbox.UmpBinary, "check-self"}, io.Discard, stderr)
+		if err != nil {
+			return "", err
+		}
+		if code != 0 {
+			return "", errors.New(stderr.Message(code))
+		}
 	}
 	ok = true
 	return created.ID, nil
