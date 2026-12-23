@@ -112,6 +112,10 @@ type Outcome struct {
 // Many read-only calls run at once and the conversation is encoded again for every model call, so results that are fine on their own could take gigabytes together
 const maxTurnResultBytes = 4 << 20
 
+// maxConversationBytes ends a run whose conversation keeps growing, at twice what the largest context windows hold
+// Compaction normally keeps it far smaller, but it depends on a window and on summaries that come from the provider, which may be wrong or missing
+const maxConversationBytes = 16 << 20
+
 const nudgeMessage = "You ended your turn without calling a tool. The run only ends when you call the `finish` tool. If the job is done, call `finish` now with the status, a summary and any outputs; otherwise continue working."
 
 // callModel makes one turn's model call, repeating it after transient provider failures
@@ -182,6 +186,10 @@ func Run(ctx context.Context, cfg Config, messages []llm.Message) Outcome {
 		// Budgets are checked before every call so a run never starts a turn it cannot afford
 		if reason, status := checkBudget(ctx, cfg.Budget, turn, out.Cost); reason != "" {
 			out.Status, out.Reason = status, reason
+			return out
+		}
+		if messageChars(out.Messages, true) > maxConversationBytes {
+			out.Status, out.Reason = StatusFailed, fmt.Sprintf("the conversation grew past the %d MiB a run may hold, check that the model's context window matches what the server runs with", maxConversationBytes>>20)
 			return out
 		}
 		out.Turns = turn

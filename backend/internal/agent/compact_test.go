@@ -122,6 +122,30 @@ func TestOversizedAnswersFailTheRun(t *testing.T) {
 	require.Len(t, out.Messages, 1)
 }
 
+// endlessProvider writes a long answer and calls a tool on every turn, and never returns a summary
+type endlessProvider struct{ turns int }
+
+func (p *endlessProvider) Caps(string) llm.Caps { return llm.Caps{} }
+
+func (p *endlessProvider) Stream(_ context.Context, req llm.Request, _ func(llm.Delta)) (*llm.Response, error) {
+	if len(req.Tools) == 0 {
+		return &llm.Response{}, nil
+	}
+	p.turns++
+	return &llm.Response{Message: llm.Message{Role: llm.RoleAssistant, Parts: []llm.Part{
+		llm.TextPart(strings.Repeat("x", 3<<20)),
+		{Type: llm.PartToolCall, ToolCall: &llm.ToolCall{ID: "c", Name: "reader"}},
+	}}}, nil
+}
+
+func TestAConversationThatCannotBeCompactedEndsTheRun(t *testing.T) {
+	p := &endlessProvider{}
+	out := Run(context.Background(), Config{Provider: p, Model: "m", Tools: []Tool{&slowTool{name: "reader", readOnly: true}}, Observer: nopObserver{}, ContextWindow: 100_000, Budget: Budget{MaxTurns: 20}}, userMsg("go"))
+	require.Equal(t, StatusFailed, out.Status)
+	require.Contains(t, out.Reason, "the conversation grew past")
+	require.Equal(t, 6, p.turns)
+}
+
 func TestSmallConversationsAreNotCompacted(t *testing.T) {
 	p := fake.New()
 	reader := &slowTool{name: "reader", readOnly: true}

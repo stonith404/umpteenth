@@ -239,3 +239,5 @@ The run continues from that summary, the timeline marks the spot with a **Conver
 
 Details the summary left out are gone for the rest of the run.
 Set the context window to what the server runs with: a lower value compacts runs early, and a higher one lets prompts overflow the server.
+
+A run whose conversation still grows past 16 MiB, about twice what the largest context windows hold, fails.
