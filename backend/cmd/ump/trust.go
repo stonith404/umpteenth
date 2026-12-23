@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 )
 
 // systemBundles are the trust stores of common distributions, which are often symlinks to one another
@@ -52,11 +53,12 @@ func trust(certificatesPath, bundlePath string) error {
 	}
 
 	// Each real file is extended once, however many of the well-known names point at it
+	// A name that leads into a host folder is no trust store, but a file the image wants root to read or change
 	var system []byte
 	seen := map[string]bool{}
 	for _, name := range systemBundles {
 		path, err := filepath.EvalSymlinks(filepath.Join(layoutRoot, name))
-		if err != nil || seen[path] {
+		if err != nil || seen[path] || strings.HasPrefix(path, filepath.Join(layoutRoot, foldersDir)+"/") {
 			continue
 		}
 		seen[path] = true
@@ -83,8 +85,13 @@ func trust(certificatesPath, bundlePath string) error {
 	if !bytes.Contains(bundle, extra) {
 		bundle = append(bundle, extra...)
 	}
+	if err := makeDirs(layoutRoot, filepath.Dir(bundlePath), os.Getuid(), os.Getgid()); err != nil {
+		return err
+	}
+
+	// Whatever the image has in the bundle's place is removed, since writing would follow a link
 	path := filepath.Join(layoutRoot, bundlePath)
-	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil { // #nosec G301 G703 -- every user's tools read the bundle
+	if err := os.RemoveAll(path); err != nil { // #nosec G703 -- the adapter names the bundle
 		return err
 	}
 	return os.WriteFile(path, bundle, 0o644) // #nosec G306 G703 -- every user's tools read the bundle

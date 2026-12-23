@@ -15,6 +15,7 @@ const (
 	umpBinaryPath = "/usr/local/bin/ump"
 	workspaceDir  = "/workspace"
 	umpDir        = "/ump"
+	foldersDir    = "/ump/folders"
 	// runDir holds the exec shim's pid files; it lives outside /ump so the agent user cannot swap it out
 	runDir        = "/run/ump"
 	agentUID      = 1000

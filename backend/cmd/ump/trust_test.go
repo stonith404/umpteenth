@@ -53,3 +53,28 @@ func TestTrustWithoutSystemBundle(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, testExtraCA, string(bundle))
 }
+
+func TestTrustStaysOutOfHostFolders(t *testing.T) {
+	root, err := filepath.EvalSymlinks(t.TempDir())
+	require.NoError(t, err)
+	t.Cleanup(func() { layoutRoot = "/" })
+	layoutRoot = root
+	require.NoError(t, os.WriteFile(filepath.Join(root, "extra.crt"), []byte(testExtraCA), 0o600))
+
+	// The image points a system bundle and the bundle ump writes at files of a folder that only root may use
+	folder := filepath.Join(root, "ump/folders/data")
+	require.NoError(t, os.MkdirAll(folder, 0o750))
+	require.NoError(t, os.MkdirAll(filepath.Join(root, "etc/ssl/umpteenth"), 0o750))
+	require.NoError(t, os.WriteFile(filepath.Join(folder, "secret"), []byte("top-secret"), 0o600))
+	require.NoError(t, os.WriteFile(filepath.Join(folder, "conf"), []byte("keep"), 0o600))
+	require.NoError(t, os.Symlink(filepath.Join(folder, "secret"), filepath.Join(root, "etc/ssl/cert.pem")))
+	require.NoError(t, os.Symlink(filepath.Join(folder, "conf"), filepath.Join(root, "etc/ssl/umpteenth/ca-bundle.crt")))
+
+	require.NoError(t, trust("/extra.crt", "/etc/ssl/umpteenth/ca-bundle.crt"))
+
+	for path, want := range map[string]string{"etc/ssl/umpteenth/ca-bundle.crt": testExtraCA, "ump/folders/data/secret": "top-secret", "ump/folders/data/conf": "keep"} {
+		data, err := os.ReadFile(filepath.Join(root, path)) // #nosec G304 -- a file in the test's temp directory
+		require.NoError(t, err)
+		require.Equal(t, want, string(data), path)
+	}
+}
