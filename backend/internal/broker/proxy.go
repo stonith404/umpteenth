@@ -24,6 +24,9 @@ import (
 // proxyDialTimeout bounds connecting to an allowed host
 const proxyDialTimeout = 15 * time.Second
 
+// maxForwardedHeader caps the response headers of plain HTTP requests, since small ones take many times their size in memory and a sandbox may hold hundreds of responses open
+const maxForwardedHeader = 16 << 10
+
 // hopHeaders apply to one connection only and are never forwarded
 var hopHeaders = []string{"Connection", "Proxy-Connection", "Keep-Alive", "Proxy-Authenticate", "Proxy-Authorization", "Te", "Trailer", "Transfer-Encoding", "Upgrade"}
 
@@ -209,7 +212,10 @@ func (b *Broker) forward(w http.ResponseWriter, r *http.Request, grant *runner.P
 	for _, h := range hopHeaders {
 		out.Header.Del(h)
 	}
-	transport := &http.Transport{DialContext: dial, ResponseHeaderTimeout: time.Minute, DisableKeepAlives: true}
+	transport := &http.Transport{DialContext: dial, ResponseHeaderTimeout: time.Minute, DisableKeepAlives: true, MaxResponseHeaderBytes: maxForwardedHeader}
+
+	// A dial goes on after its request is gone, so without this a client that hangs up early gets past the limit of connections
+	defer transport.CloseIdleConnections()
 	resp, err := transport.RoundTrip(out)
 	b.recordProxy(r.Context(), grant, host, err)
 	if err != nil {

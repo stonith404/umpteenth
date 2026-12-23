@@ -157,6 +157,60 @@ func TestProxyForwardsOnlyAllowedDomains(t *testing.T) {
 	assert.Contains(t, recorded[1], "not on this job's allow-list")
 }
 
+func TestProxyRefusesLargeResponseHeaders(t *testing.T) {
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		// Every small header takes far more memory in the proxy than on the wire
+		for i := range maxForwardedHeader / 8 {
+			w.Header().Set(fmt.Sprintf("X%05d", i), "")
+		}
+	}))
+	t.Cleanup(upstream.Close)
+	h := newProxyHarness(t, sandbox.NetworkInternet, nil, func(b *Broker) {
+		b.dialer = func(bool) dialFunc {
+			return func(ctx context.Context, network, _ string) (net.Conn, error) {
+				return (&net.Dialer{}).DialContext(ctx, network, upstream.Listener.Addr().String())
+			}
+		}
+	})
+	resp, err := h.client("secret-token").Get("http://example.com/")
+	require.NoError(t, err)
+	_ = resp.Body.Close()
+	assert.Equal(t, http.StatusBadGateway, resp.StatusCode)
+}
+
+func TestProxyStopsConnectingWhenTheClientHangsUp(t *testing.T) {
+	dialing, stopped := make(chan struct{}), make(chan struct{})
+	h := newProxyHarness(t, sandbox.NetworkInternet, nil, func(b *Broker) {
+		b.dialer = func(bool) dialFunc {
+			return func(ctx context.Context, _, _ string) (net.Conn, error) {
+				close(dialing)
+				<-ctx.Done()
+				close(stopped)
+				return nil, ctx.Err()
+			}
+		}
+	})
+	ctx, hangUp := context.WithCancel(t.Context())
+	go func() {
+		<-dialing
+		hangUp()
+	}()
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, "http://example.com/", nil)
+	require.NoError(t, err)
+	resp, err := h.client("secret-token").Do(req)
+	if err == nil {
+		_ = resp.Body.Close()
+	}
+	require.ErrorIs(t, err, context.Canceled)
+
+	// The dial must not outlive the request, which the limit of connections counts
+	select {
+	case <-stopped:
+	case <-time.After(5 * time.Second):
+		t.Fatal("the proxy still connects for a client that is gone")
+	}
+}
+
 func TestProxyTunnelsConnect(t *testing.T) {
 	h := newProxyHarness(t, sandbox.NetworkAllowlist, []string{"*.cdn.example.net"})
 
