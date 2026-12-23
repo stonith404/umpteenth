@@ -302,8 +302,14 @@ func (m *Module) AcceptOwnership(ctx context.Context, workspaceID, userID string
 	return m.db.InTx(ctx, func(tx *database.Tx) error {
 		q := workspacesdb.New(tx)
 
+		// Writing the user's row makes handovers to the same person take turns, so that each one's check of their limits counts the workspaces of the others
+		err := q.LockUser(ctx, userID)
+		if err != nil {
+			return fmt.Errorf("failed to lock the new owner: %w", err)
+		}
+
 		// The unique owner index is checked per statement, so the current owner steps down first
-		err := q.DemoteOwner(ctx, workspaceID)
+		err = q.DemoteOwner(ctx, workspaceID)
 		if err != nil {
 			return fmt.Errorf("failed to demote the owner: %w", err)
 		}
@@ -315,6 +321,11 @@ func (m *Module) AcceptOwnership(ctx context.Context, workspaceID, userID string
 		}
 		if n == 0 {
 			return apperror.Conflict("Nobody offers you the ownership of this workspace")
+		}
+
+		// Otherwise someone at their limits could pass on workspaces and start over with new ones
+		if m.limits != nil {
+			return m.limits.CheckHandover(ctx, tx, workspaceID)
 		}
 		return nil
 	})

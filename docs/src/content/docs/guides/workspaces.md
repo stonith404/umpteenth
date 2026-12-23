@@ -63,6 +63,7 @@ Admins change a member's role in the **Role** column of **Settings → Members**
 
 The owner offers the workspace to another member with **Make owner** in the same menu, and **Withdraw ownership offer** takes the offer back.
 The member accepts it with **Accept ownership** in the **⋯** menu of their own row, which makes them the owner and you an admin, or turns it down with **Decline ownership**.
+With [limits per workspace owner](../../deployment/configuration/#runs) in place, Umpteenth refuses a handover that would take the new owner over one of them, and names the limit.
 
 With workspaces off, **Remove from workspace** is missing, since everyone joins again at their next sign-in.
 Deactivate the user under [**Admin → Users**](#instance-admins) instead.

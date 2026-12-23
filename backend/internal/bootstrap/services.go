@@ -285,6 +285,7 @@ func initServices(ctx context.Context, cfg *config.Config, db *database.DB, acto
 	svc.mcpServers.SetJobs(svc.jobs)
 	svc.skills.SetJobs(svc.jobs)
 	svc.workspaces.SetCleanup(workspaceCleanup{jobs: svc.jobs, runs: svc.runs, images: svc.images, skills: svc.skills})
+	svc.workspaces.SetOwnerLimits(svc.runs)
 
 	// The runner executes runs delivered by the taskpool, and the broker serves them to the ump CLI
 	if svc.adapter != nil {

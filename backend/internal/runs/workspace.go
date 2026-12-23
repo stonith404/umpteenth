@@ -5,6 +5,8 @@ import (
 	"fmt"
 	"log/slog"
 
+	"github.com/stonith404/umpteenth/backend/internal/apperror"
+	"github.com/stonith404/umpteenth/backend/internal/database"
 	"github.com/stonith404/umpteenth/backend/internal/runs/runsdb"
 )
 
@@ -15,6 +17,33 @@ func (m *Module) ActiveRuns(ctx context.Context, workspaceID string) (int64, err
 		return 0, fmt.Errorf("failed to count active runs: %w", err)
 	}
 	return n, nil
+}
+
+// CheckHandover refuses a handover that takes the workspace's new owner over one of their limits
+// It runs in the transaction that made them the owner, so that the workspace's runs and files already count as theirs
+func (m *Module) CheckHandover(ctx context.Context, tx *database.Tx, workspaceID string) error {
+	q := runsdb.New(tx)
+	for _, limit := range []struct {
+		max   int64
+		used  func(ctx context.Context, workspaceID string) (int64, error)
+		error string
+	}{
+		{int64(m.deps.MaxConcurrentPerOwner), q.CountOwnerSlots, fmt.Sprintf("With this workspace, more of your runs would execute at once than the %d allowed, wait for some to finish or cancel them first", m.deps.MaxConcurrentPerOwner)},
+		{int64(m.deps.MaxQueuedPerOwner), q.CountOwnerQueuedRuns, fmt.Sprintf("With this workspace, more of your runs would wait than the %d allowed, wait for some to start or cancel them first", m.deps.MaxQueuedPerOwner)},
+		{m.deps.MaxStoragePerOwner, q.SumOwnerStorage, fmt.Sprintf("With this workspace, you would use more than your %d MB of storage, delete some runs or skills first", m.deps.MaxStoragePerOwner>>20)},
+	} {
+		if limit.max == 0 {
+			continue
+		}
+		used, err := limit.used(ctx, workspaceID)
+		if err != nil {
+			return fmt.Errorf("failed to check the limits of the new owner: %w", err)
+		}
+		if used > limit.max {
+			return apperror.Conflict(limit.error)
+		}
+	}
+	return nil
 }
 
 // ReleaseWorkspace deletes the events of a workspace that is about to be deleted, and returns a function that deletes the runs' files once the rows are gone

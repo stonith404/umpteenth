@@ -35,6 +35,12 @@ type Cleanup interface {
 	BeforeDelete(ctx context.Context, workspaceID string) (after func(context.Context), err error)
 }
 
+// OwnerLimits are what the workspaces of one person may take up together, implemented by the runs module
+type OwnerLimits interface {
+	// CheckHandover refuses a handover that takes the workspace's new owner over their limits, in the transaction that made them the owner
+	CheckHandover(ctx context.Context, tx *database.Tx, workspaceID string) error
+}
+
 type Dependencies struct {
 	DB *database.DB
 	// Enabled lets people have several workspaces; without it everyone shares the default workspace
@@ -52,6 +58,7 @@ type Module struct {
 	sessions Sessions
 	seed     Seeder
 	cleanup  Cleanup
+	limits   OwnerLimits
 }
 
 func New(deps Dependencies) *Module {
@@ -66,6 +73,9 @@ func (m *Module) SetSeeder(s Seeder) { m.seed = s }
 
 // SetCleanup wires the modules a workspace deletion has to go through, which are built after this module
 func (m *Module) SetCleanup(c Cleanup) { m.cleanup = c }
+
+// SetOwnerLimits wires the runs module, which is built after this module
+func (m *Module) SetOwnerLimits(l OwnerLimits) { m.limits = l }
 
 // Enabled reports whether people can have several workspaces
 func (m *Module) Enabled() bool { return m.enabled }
