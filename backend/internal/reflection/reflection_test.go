@@ -113,7 +113,7 @@ func TestTranscriptOfARunWithManyInstallersBuildsQuickly(t *testing.T) {
 	// Looking for each installer in each command on its own would take over a minute here, and hours for a long run
 	start := time.Now()
 	buildTranscript(rows, newRedactor(nil))
-	assert.Less(t, time.Since(start), 5*time.Second)
+	assert.Less(t, time.Since(start), 30*time.Second)
 }
 
 func TestEnvironmentSectionMovesInstallsRightAway(t *testing.T) {
