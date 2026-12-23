@@ -257,7 +257,7 @@ func TestContainerConfigMountsHostFolders(t *testing.T) {
 			{Name: "www", Path: "/var/www", Mode: sandbox.ModeReadWrite},
 			{Name: "audit", Path: "/srv/audit", Mode: sandbox.ModeReadOnly},
 		},
-	}, "run-network")
+	}, "run-network", nil)
 
 	require.Len(t, hostCfg.Mounts, 2)
 	assert.Equal(t, mount.TypeBind, hostCfg.Mounts[0].Type)
@@ -270,8 +270,19 @@ func TestContainerConfigMountsHostFolders(t *testing.T) {
 
 func TestContainerConfigDisablesInheritedHealthcheck(t *testing.T) {
 	a := &Adapter{cfg: Config{InstanceID: "test", HostID: "host"}}
-	cfg, _ := a.containerConfig(sandbox.Spec{RunID: "run", Image: "example", AgentUser: sandbox.UserAgent, Network: sandbox.NetworkInternet}, "run-network")
+	cfg, _ := a.containerConfig(sandbox.Spec{RunID: "run", Image: "example", AgentUser: sandbox.UserAgent, Network: sandbox.NetworkInternet}, "run-network", nil)
 
 	require.NotNil(t, cfg.Healthcheck)
 	assert.Equal(t, []string{"NONE"}, cfg.Healthcheck.Test)
+}
+
+// Traefik and similar tools take routes from the labels of every container on the host
+func TestContainerConfigBlanksTheLabelsOfTheImage(t *testing.T) {
+	a := &Adapter{cfg: Config{InstanceID: "test", HostID: "host"}}
+	cfg, _ := a.containerConfig(sandbox.Spec{RunID: "run", Image: "example"}, "run-network", map[string]string{"traefik.enable": "true", labelRun: "other"})
+
+	value, ok := cfg.Labels["traefik.enable"]
+	assert.True(t, ok)
+	assert.Empty(t, value)
+	assert.Equal(t, "run", cfg.Labels[labelRun])
 }

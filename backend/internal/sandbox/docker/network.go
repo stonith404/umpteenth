@@ -309,7 +309,11 @@ func (a *Adapter) ensureRelayLocked(ctx context.Context) error {
 	name := a.relayName()
 	target := a.relayTarget()
 
-	arch, err := a.imageArch(ctx, a.cfg.DefaultImage)
+	image, err := a.ensureImage(ctx, a.cfg.DefaultImage)
+	if err != nil {
+		return err
+	}
+	arch, err := imageArch(a.cfg.DefaultImage, image)
 	if err != nil {
 		return err
 	}

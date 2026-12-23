@@ -89,6 +89,9 @@ func CheckTriggers(triggers []string) error {
 			if strings.EqualFold(node.Value, "onbuild") {
 				return fmt.Errorf("nested ONBUILD triggers are not supported: %s", trigger)
 			}
+			if strings.EqualFold(node.Value, "label") {
+				return fmt.Errorf("ONBUILD LABEL is not supported: %s", trigger)
+			}
 			// Deferred instructions inherit no trusted source context, so remote copies and mounts are refused
 			if strings.EqualFold(node.Value, "copy") || strings.EqualFold(node.Value, "run") {
 				for _, flag := range node.Flags {
@@ -166,6 +169,7 @@ func BaseImages(text string) ([]Base, error) {
 
 // RewriteSources writes every FROM out as a literal and replaces every external FROM and COPY source with what resolve returns for it
 // The builder expands variables by its own rules and with arguments this package doesn't know, so it must find none left in a source
+// LABEL instructions are dropped, since tools on the Docker host such as Traefik act on the labels of any container, those of build steps and sandboxes included
 // Replacing whole parsed instruction ranges preserves comments, continuations and heredoc bodies of other instructions
 func RewriteSources(text string, resolve func(Base) (string, error)) (string, error) {
 	f, err := parse(text)
@@ -217,6 +221,11 @@ func RewriteSources(text string, resolve func(Base) (string, error)) (string, er
 		loc := stage.Location
 		replacements = append(replacements, replacement{loc[0].Start.Line - 1, loc[len(loc)-1].End.Line, line})
 		for _, cmd := range stage.Commands {
+			if label, ok := cmd.(*instructions.LabelCommand); ok {
+				loc := label.Location()
+				replacements = append(replacements, replacement{loc[0].Start.Line - 1, loc[len(loc)-1].End.Line, ""})
+				continue
+			}
 			copy, ok := cmd.(*instructions.CopyCommand)
 			if !ok || copy.From == "" {
 				continue
@@ -248,7 +257,7 @@ func RewriteSources(text string, resolve func(Base) (string, error)) (string, er
 	}
 	text = strings.Join(lines, "\n")
 
-	// The builder parses the result itself, so parse it once more to be sure that it reads no source but the ones settled on above
+	// The builder parses the result itself, so parse it once more to be sure that it finds no label and no source but the ones settled on above
 	f, err = parse(text)
 	if err != nil {
 		return "", err
@@ -258,6 +267,9 @@ func RewriteSources(text string, resolve func(Base) (string, error)) (string, er
 			return "", fmt.Errorf("unsupported FROM syntax: %s", stage.BaseName)
 		}
 		for _, cmd := range stage.Commands {
+			if _, ok := cmd.(*instructions.LabelCommand); ok {
+				return "", errors.New("unsupported LABEL syntax")
+			}
 			copy, ok := cmd.(*instructions.CopyCommand)
 			if !ok || copy.From == "" || allowed[strings.ToLower(copy.From)] {
 				continue

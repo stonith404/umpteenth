@@ -340,12 +340,8 @@ func (a *Adapter) ensureImage(ctx context.Context, ref string) (image.InspectRes
 	return inspect, nil
 }
 
-// imageArch returns the ump architecture an image needs, pulling the image when it is missing
-func (a *Adapter) imageArch(ctx context.Context, ref string) (string, error) {
-	inspect, err := a.ensureImage(ctx, ref)
-	if err != nil {
-		return "", err
-	}
+// imageArch returns the ump architecture an image needs
+func imageArch(ref string, inspect image.InspectResponse) (string, error) {
 	arch := normalizeArch(inspect.Architecture)
 	if arch == "" {
 		return "", fmt.Errorf("%w: image %s is built for %q", sandbox.ErrUnsupported, ref, inspect.Architecture)

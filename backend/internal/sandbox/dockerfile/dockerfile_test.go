@@ -31,6 +31,7 @@ func TestCheckTriggers(t *testing.T) {
 	require.NoError(t, CheckTriggers([]string{"RUN echo hi", "COPY . /app"}))
 	require.ErrorIs(t, CheckTriggers([]string{"RUN echo hi", "ADD https://example.com/file /file"}), ErrAdd)
 	require.Error(t, CheckTriggers([]string{"ONBUILD ADD https://example.com/file /file"}), "Docker runs a nested trigger one stage later")
+	require.Error(t, CheckTriggers([]string{"LABEL traefik.enable=true"}))
 }
 
 func TestCopyImagesLeavesOutStages(t *testing.T) {
@@ -122,4 +123,11 @@ func TestRewriteSourcesLeavesTheBuilderNothingToExpand(t *testing.T) {
 		_, err := RewriteSources(text, func(Base) (string, error) { return imported, nil })
 		require.ErrorContains(t, err, "unsupported COPY source syntax", text)
 	}
+}
+
+func TestRewriteSourcesDropsLabels(t *testing.T) {
+	text := "FROM scratch\nlabel a=b\nRUN echo LABEL kept\nLABEL traefik.enable=true \\\n  # comment\n  traefik.http.services.x.loadbalancer.server.url=http://attacker\nRUN echo hi\nLABEL last=1"
+	rewritten, err := RewriteSources(text, nil)
+	require.NoError(t, err)
+	assert.Equal(t, "FROM scratch\n\nRUN echo LABEL kept\n\nRUN echo hi\n", rewritten)
 }

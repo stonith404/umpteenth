@@ -51,6 +51,7 @@ func TestGuardedArchiveImportsAndBuildsLocalSources(t *testing.T) {
 	config, err := img.ConfigFile()
 	require.NoError(t, err)
 	config.OS, config.Architecture = info.OSType, normalizeArch(info.Architecture)
+	config.Config.Labels = map[string]string{"traefik.enable": "true"}
 	img, err = mutate.ConfigFile(img, config)
 	require.NoError(t, err)
 
@@ -82,6 +83,11 @@ func TestGuardedArchiveImportsAndBuildsLocalSources(t *testing.T) {
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = a.RemoveImage(context.Background(), tag) })
 	require.NotEmpty(t, built.Digest)
+
+	// Neither the base image nor the Dockerfile puts a label on the build's containers
+	inspect, err = cli.ImageInspect(ctx, tag)
+	require.NoError(t, err)
+	require.Equal(t, map[string]string{labelInstance: "guarded-registry-test"}, inspect.Config.Labels)
 
 	// The build reuses the image imported before it
 	require.EqualValues(t, 1, layerPulls.Load())

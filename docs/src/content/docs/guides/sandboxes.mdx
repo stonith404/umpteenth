@@ -55,6 +55,7 @@ Umpteenth builds the image under these rules:
   On Kubernetes, a step that ignores the proxy variables reaches public addresses directly, so `network.blocked_targets` and `network.blocked_ports` don't apply to it.
 - `ADD`, custom Dockerfile frontends, `RUN` mounts with a `from` source and deferred `ONBUILD` copies or mounts with source flags fail validation.
   Download files with `curl` in a `RUN` step instead.
+- Umpteenth ignores `LABEL` instructions and drops the labels of base images, since tools such as Traefik act on the labels of every container on the Docker host.
 - While `network.allow_private_targets` is `false`, images on a registry at a private address fail the build too, unless they come from `sandbox.registry.repository`.
   On the configured registry host, a job can reference only its own images or the operator-selected `sandbox.image`; this rule also applies to the job's **Base image**.
   Docker downloads other images through Umpteenth's outbound guard, including registry redirects and authentication endpoints.

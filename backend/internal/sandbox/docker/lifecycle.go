@@ -58,7 +58,11 @@ func (a *Adapter) Create(ctx context.Context, spec sandbox.Spec) (sandbox.Sandbo
 	unrestricted := spec.Network == sandbox.NetworkUnrestricted
 
 	// The image's architecture picks the ump binary, which also covers emulated foreign-arch images
-	arch, err := a.imageArch(ctx, spec.Image)
+	image, err := a.ensureImage(ctx, spec.Image)
+	if err != nil {
+		return nil, err
+	}
+	arch, err := imageArch(spec.Image, image)
 	if err != nil {
 		return nil, err
 	}
@@ -81,7 +85,11 @@ func (a *Adapter) Create(ctx context.Context, spec sandbox.Spec) (sandbox.Sandbo
 	}()
 
 	// Shared resources such as ump-unrestricted or the relay can vanish between checking and starting, e.g. removed by an operator, so a missing one is recreated and the start retried once
-	cfg, hostCfg := a.containerConfig(spec, runNet)
+	var imageLabels map[string]string
+	if image.Config != nil {
+		imageLabels = image.Config.Labels
+	}
+	cfg, hostCfg := a.containerConfig(spec, runNet, imageLabels)
 	for attempt := 0; ; attempt++ {
 		if err := a.ensureShared(ctx, unrestricted, attempt > 0); err != nil {
 			return nil, err
@@ -231,7 +239,7 @@ func (a *Adapter) rollbackCreate(ctx context.Context, containerID, runID string)
 }
 
 // containerConfig builds the container and host configuration for a sandbox
-func (a *Adapter) containerConfig(spec sandbox.Spec, runNet string) (*container.Config, *container.HostConfig) {
+func (a *Adapter) containerConfig(spec sandbox.Spec, runNet string, imageLabels map[string]string) (*container.Config, *container.HostConfig) {
 	labels := a.runLabels(spec, roleSandbox)
 
 	// ump init is PID 1 and ends the sandbox when the TTL is reached
@@ -239,6 +247,13 @@ func (a *Adapter) containerConfig(spec sandbox.Spec, runNet string) (*container.
 	if spec.TTL > 0 {
 		entrypoint = append(entrypoint, "--ttl", spec.TTL.String())
 		labels[labelExpires] = time.Now().Add(spec.TTL).UTC().Format(time.RFC3339)
+	}
+
+	// A container inherits its image's labels, which tools on the Docker host such as Traefik act on, so each one is overridden with an empty value
+	for key := range imageLabels {
+		if _, ok := labels[key]; !ok {
+			labels[key] = ""
+		}
 	}
 
 	cfg := &container.Config{
