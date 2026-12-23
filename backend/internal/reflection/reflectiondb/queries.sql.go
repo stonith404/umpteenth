@@ -553,7 +553,7 @@ func (q *Queries) RunEvents(ctx context.Context, runID string) ([]RunEventsRow, 
 }
 
 const runEventsSize = `-- name: RunEventsSize :one
-SELECT CAST(COALESCE(SUM(LENGTH(payload)), 0) AS BIGINT) FROM run_events WHERE run_id = $1
+SELECT CAST(COALESCE(SUM(OCTET_LENGTH(payload)), 0) AS BIGINT) FROM run_events WHERE run_id = $1
 `
 
 func (q *Queries) RunEventsSize(ctx context.Context, runID string) (int64, error) {

@@ -40,7 +40,7 @@ ORDER BY number DESC LIMIT sqlc.arg(max_runs);
 SELECT type, ms, payload FROM run_events WHERE run_id = sqlc.arg(run_id) ORDER BY seq;
 
 -- name: RunEventsSize :one
-SELECT CAST(COALESCE(SUM(LENGTH(payload)), 0) AS BIGINT) FROM run_events WHERE run_id = sqlc.arg(run_id);
+SELECT CAST(COALESCE(SUM(OCTET_LENGTH(payload)), 0) AS BIGINT) FROM run_events WHERE run_id = sqlc.arg(run_id);
 
 -- name: FailStalePending :execrows
 -- unscoped: the reconciler ends reflections across workspaces whose task was lost, so they can be started again

@@ -313,7 +313,7 @@ func TestReflectRefusesARunWithTooManyEvents(t *testing.T) {
 	jobID := testutil.SeedJob(t, db, wid, "skip")
 	runID := seedRun(t, db, wid, jobID, 1, runner.ModeAssisted, 1)
 	testutil.Exec(t, db, `WITH RECURSIVE s(n) AS (SELECT 1 UNION ALL SELECT n + 1 FROM s WHERE n < 65)
-		INSERT INTO run_events (run_id, seq, ts, type, payload) SELECT $1, n, n, 'log', $2 FROM s`, runID, strings.Repeat("x", 1<<20))
+		INSERT INTO run_events (run_id, seq, ts, type, payload) SELECT $1, n, n, 'log', $2 FROM s`, runID, strings.Repeat("é", 1<<19))
 	m := newModule(db, playbook.New(playbook.Dependencies{DB: db}), fake.New(), runner.JobConfig{ReflectionModelID: "m1"})
 	run, err := m.queries.GetRun(t.Context(), reflectiondb.GetRunParams{WorkspaceID: wid, ID: runID})
 	require.NoError(t, err)
