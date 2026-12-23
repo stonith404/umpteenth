@@ -10,26 +10,34 @@ import (
 	"unicode/utf8"
 )
 
+// maxFitDepth is how deep shortening looks into nested values, deeper than any tool nests what is worth reading
+// Every level copies all that is nested below it, so a deeply nested value would otherwise take thousands of times its size
+const maxFitDepth = 16
+
 // shortenPayload fits an oversized payload under maxPayloadBytes, marking it as truncated and pointing at the blob that holds it whole
 // Readers look up fields by name, so the payload stays an object with the same keys rather than becoming a preview of its encoding
 func shortenPayload(payload []byte, blobKey string) []byte {
 	keys, values, err := objectEntries(payload)
 	if err != nil {
-		return fitJSON(payload, maxPayloadBytes)
+		return fitJSON(payload, maxPayloadBytes, 0)
 	}
 	keys, values = append(keys, "truncated"), append(values, json.RawMessage("true"))
 	if blobKey != "" {
 		encoded, _ := json.Marshal(blobKey)
 		keys, values = append(keys, "blobKey"), append(values, encoded)
 	}
-	return fitObject(keys, values, maxPayloadBytes)
+	return fitObject(keys, values, maxPayloadBytes, 0)
 }
 
 // fitJSON shortens an encoded value to at most budget bytes where it can
 // Long strings lose their middle, lists their last items and objects the entries that don't fit, while numbers and booleans are never cut
-func fitJSON(raw json.RawMessage, budget int) json.RawMessage {
+// depth is how many lists and objects raw is nested in, and one below maxFitDepth that is too long becomes null
+func fitJSON(raw json.RawMessage, budget, depth int) json.RawMessage {
 	if len(raw) <= budget {
 		return raw
+	}
+	if depth > maxFitDepth && (raw[0] == '[' || raw[0] == '{') {
+		return json.RawMessage("null")
 	}
 	switch raw[0] {
 	case '"':
@@ -51,7 +59,7 @@ func fitJSON(raw json.RawMessage, budget int) json.RawMessage {
 			// The room left leaves space for a comma and the closing bracket
 			room := budget - b.Len() - 2
 			if b.Len() == 1 {
-				item = fitJSON(item, room)
+				item = fitJSON(item, room, depth+1)
 			}
 			if len(item) > room {
 				break
@@ -68,14 +76,14 @@ func fitJSON(raw json.RawMessage, budget int) json.RawMessage {
 		if err != nil {
 			return raw
 		}
-		return fitObject(keys, values, budget)
+		return fitObject(keys, values, budget, depth)
 	}
 	return raw
 }
 
 // fitObject encodes an object's entries in their original order in at most budget bytes
 // The smallest values are placed first and kept whole, and the larger ones share the room they leave, so flags, IDs and costs survive next to shortened text
-func fitObject(keys []string, values []json.RawMessage, budget int) json.RawMessage {
+func fitObject(keys []string, values []json.RawMessage, budget, depth int) json.RawMessage {
 	order := make([]int, len(keys))
 	for i := range order {
 		order[i] = i
@@ -90,7 +98,7 @@ func fitObject(keys []string, values []json.RawMessage, budget int) json.RawMess
 		encodedKeys[i], _ = json.Marshal(keys[i])
 		// The key's colon and comma come on top of the key itself
 		overhead := len(encodedKeys[i]) + 2
-		value := fitJSON(values[i], remaining/(len(order)-n)-overhead)
+		value := fitJSON(values[i], remaining/(len(order)-n)-overhead, depth+1)
 		if overhead+len(value) > remaining {
 			continue
 		}

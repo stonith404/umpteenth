@@ -124,3 +124,10 @@ func TestOversizedPayloadKeepsItsFields(t *testing.T) {
 	require.Less(t, len(shortened.Outputs.Items), 400)
 	require.Equal(t, items[:len(shortened.Outputs.Items)], shortened.Outputs.Items, "the list keeps its first items whole")
 }
+
+func TestDeeplyNestedPayloadIsCutAtADepth(t *testing.T) {
+	// Every level that shortening looks into copies the whole text below it, so thousands of levels would take gigabytes
+	payload := `{"status":"success","outputs":` + strings.Repeat("[", 2000) + `"` + strings.Repeat("x", 50_000) + `"` + strings.Repeat("]", 2000) + `}`
+	out := shortenPayload([]byte(payload), "")
+	require.JSONEq(t, `{"status":"success","outputs":`+strings.Repeat("[", maxFitDepth)+"null"+strings.Repeat("]", maxFitDepth)+`,"truncated":true}`, string(out))
+}
