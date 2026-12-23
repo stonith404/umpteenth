@@ -80,7 +80,7 @@ func (g *Guard) HTTPClient(timeout time.Duration) *http.Client {
 	return &http.Client{Timeout: timeout, Transport: g.transport}
 }
 
-// ErrResponseTooLarge is returned when a response grows past a limit, such as one set with LimitResponses or LimitBody
+// ErrResponseTooLarge is returned when a response grows past a limit, such as one set with LimitResponses, LimitBody or LimitValues
 var ErrResponseTooLarge = errors.New("response body too large")
 
 // LimitResponses caps every response body base returns, at errorLimit bytes for a status of 400 or more and at limit bytes otherwise, and reading past the cap fails with ErrResponseTooLarge
@@ -143,6 +143,77 @@ func (b *limitedBody) Read(p []byte) (int, error) {
 	b.left = 0
 	b.err = ErrResponseTooLarge
 	return n, b.err
+}
+
+// LimitValues fails with ErrResponseTooLarge once one JSON message in body holds more than limit values
+// Decoding turns every value into structs or maps many times its size, so a message of a few MiB full of empty objects takes gigabytes while it stays well within a byte limit
+// With events set, body is a server-sent event stream and a message is one event, and otherwise body holds one JSON value after another
+func LimitValues(body io.ReadCloser, limit int, events bool) io.ReadCloser {
+	return &valueLimitedBody{ReadCloser: body, limit: limit, events: events}
+}
+
+type valueLimitedBody struct {
+	io.ReadCloser
+	limit  int
+	events bool
+	// values counts the separators and opening brackets outside strings, which is at least the number of values in the message
+	values int
+	depth  int
+	// line is the length of the current line, and carriageReturn tells whether it ends with one
+	line           int
+	carriageReturn bool
+	inString       bool
+	escaped        bool
+	err            error
+}
+
+func (b *valueLimitedBody) Read(p []byte) (int, error) {
+	if b.err != nil {
+		return 0, b.err
+	}
+	n, err := b.ReadCloser.Read(p)
+	for _, c := range p[:n] {
+		b.count(c)
+		if b.values > b.limit {
+			b.err = ErrResponseTooLarge
+			return 0, b.err
+		}
+	}
+	return n, err
+}
+
+func (b *valueLimitedBody) count(c byte) {
+	// Only an empty line ends an event, so a message spread over several data lines counts as one
+	// No JSON string spans lines, so a quote in a field other than data can't hide the values after it
+	if b.events && c == '\n' {
+		if b.line == 0 || (b.line == 1 && b.carriageReturn) {
+			b.values = 0
+		}
+		b.line, b.inString, b.escaped = 0, false, false
+		return
+	}
+	b.line++
+	b.carriageReturn = c == '\r'
+
+	switch {
+	case b.escaped:
+		b.escaped = false
+	case b.inString:
+		b.escaped = c == '\\'
+		b.inString = c != '"'
+	case c == '"':
+		b.inString = true
+	case c == ',':
+		b.values++
+	case c == '{' || c == '[':
+		b.values++
+		b.depth++
+	case c == '}' || c == ']':
+		b.depth--
+		if !b.events && b.depth == 0 {
+			b.values = 0
+		}
+	}
 }
 
 // ErrBlocked is returned when the guard refuses a connection, which retrying can't change

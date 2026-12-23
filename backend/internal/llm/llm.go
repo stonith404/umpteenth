@@ -244,6 +244,10 @@ const (
 	maxErrorBytes    = 1 << 20
 )
 
+// maxEventValues bounds the JSON values of one streamed event, since the SDKs decode a whole event into structs of up to a few KB per value before any limit on the answer applies
+// The largest honest event repeats the finished answer and the tool definitions of the request, which stays well below that
+const maxEventValues = 50_000
+
 // MaxAnswerBytes bounds the text, reasoning and tool arguments of one answer, several times what the largest output limit of any current model allows
 // Adapters stop reading a stream that passes it, since small events well within the response limit would otherwise pile up and get copied several times
 const MaxAnswerBytes = 4 << 20
@@ -283,6 +287,15 @@ func (t cutOffTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 	resp, err := t.base.RoundTrip(req)
 	if err != nil {
 		return nil, err
+	}
+
+	// Every POST asks for an event stream, and the answer is read as one even if a redirect turned the request into a GET
+	first := req
+	for first.Response != nil {
+		first = first.Response.Request
+	}
+	if first.Method == http.MethodPost {
+		resp.Body = egress.LimitValues(resp.Body, maxEventValues, true)
 	}
 	resp.Body = cutOffBody{ReadCloser: resp.Body}
 	return resp, nil

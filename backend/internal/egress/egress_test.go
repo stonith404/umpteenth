@@ -10,6 +10,7 @@ import (
 	"net/http/httptest"
 	"net/netip"
 	"strconv"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -137,4 +138,35 @@ func TestLimitResponsesCountsInflatedBytes(t *testing.T) {
 	assert.Equal(t, errorLimit, n)
 	_, err = read(http.StatusBadGateway, errorLimit+1)
 	require.ErrorIs(t, err, ErrResponseTooLarge)
+}
+
+func TestLimitValuesCountsEachMessage(t *testing.T) {
+	const limit = 10
+	tests := map[string]struct {
+		body    string
+		events  bool
+		refused bool
+	}{
+		"many small events":                    {body: strings.Repeat("data: [1,2,3]\n\n", 100), events: true},
+		"events that end with CRLF":            {body: strings.Repeat("data: [1,2,3]\r\n\r\n", 100), events: true},
+		"values in strings":                    {body: `data: ["` + strings.Repeat(`{\\\",`, 100) + `"]`, events: true},
+		"one large event":                      {body: "data: [" + strings.Repeat("{},", limit) + "{}]\n\n", events: true, refused: true},
+		"an event over several data lines":     {body: "data: [\n" + strings.Repeat("data: {},\n", limit) + "data: {}]\n\n", events: true, refused: true},
+		"a line that only looks empty":         {body: "data: [\n" + strings.Repeat("data: {},\n\r\r\n", limit) + "data: {}]\n\n", events: true, refused: true},
+		"a quote outside the data":             {body: "event: \"\ndata: [" + strings.Repeat("{},", limit) + "{}]\n\n", events: true, refused: true},
+		"nesting without separators":           {body: strings.Repeat("[", limit+1), refused: true},
+		"many small JSON messages":             {body: strings.Repeat("[1,2,3]\n", 100)},
+		"a large JSON message over many lines": {body: "[" + strings.Repeat("{},\n\n", limit) + "{}]", refused: true},
+	}
+	for name, tt := range tests {
+		t.Run(name, func(t *testing.T) {
+			data, err := io.ReadAll(LimitValues(io.NopCloser(strings.NewReader(tt.body)), limit, tt.events))
+			if tt.refused {
+				require.ErrorIs(t, err, ErrResponseTooLarge)
+				return
+			}
+			require.NoError(t, err)
+			assert.Equal(t, tt.body, string(data))
+		})
+	}
 }

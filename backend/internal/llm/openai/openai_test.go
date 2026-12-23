@@ -20,6 +20,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"github.com/tidwall/gjson"
 
+	"github.com/stonith404/umpteenth/backend/internal/egress"
 	"github.com/stonith404/umpteenth/backend/internal/llm"
 )
 
@@ -523,6 +524,25 @@ func TestStreamStopsAtTheAnswerLimit(t *testing.T) {
 
 	_, err = p.Stream(context.Background(), llm.Request{Model: "gpt-5.2", Messages: []llm.Message{userText("Hi")}}, nil)
 	require.ErrorIs(t, err, llm.ErrAnswerTooLarge)
+}
+
+func TestStreamRefusesAnEventWithTooManyValues(t *testing.T) {
+	// The SDK decodes a whole event into large structs, so a few MiB of empty choices would take gigabytes before the answer limits apply
+	// A redirect that turns the request into a GET must not lift the limit
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodPost {
+			http.Redirect(w, r, "/elsewhere", http.StatusFound)
+			return
+		}
+		w.Header().Set("Content-Type", "text/event-stream")
+		_, _ = io.WriteString(w, `data: {"choices":[`+strings.Repeat("{},", 100_000)+"{}]}\n\n")
+	}))
+	t.Cleanup(srv.Close)
+	p, err := New(llm.Config{BaseURL: srv.URL + "/v1"})
+	require.NoError(t, err)
+
+	_, err = p.Stream(context.Background(), llm.Request{Model: "gpt-5.2", Messages: []llm.Message{userText("Hi")}}, nil)
+	require.ErrorIs(t, err, egress.ErrResponseTooLarge)
 }
 
 func TestStreamStopsAtTheToolCallLimit(t *testing.T) {
