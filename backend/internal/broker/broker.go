@@ -317,6 +317,9 @@ const (
 	maxLLMTokens     = 16000
 )
 
+// maxSchemaBytes is far more than the output schema of a judgment step needs
+const maxSchemaBytes = 128 << 10
+
 type llmRequest struct {
 	// Model is "utility" (default) or "agent"
 	Model     string          `json:"model"`
@@ -354,6 +357,11 @@ func (b *Broker) llmCall(_ http.ResponseWriter, r *http.Request, live *runner.Li
 	// A schema that isn't an object would only fail inside the adapter, after the call was charged its reservation
 	if len(req.Schema) > 0 && !bytes.HasPrefix(bytes.TrimSpace(req.Schema), []byte("{")) {
 		return nil, apperror.InvalidField("schema", "invalid", "must be a JSON Schema object")
+	}
+
+	// Adapters decode the schema, which takes many times its size in memory
+	if len(req.Schema) > maxSchemaBytes {
+		return nil, apperror.InvalidField("schema", "too_large", "may take up to 128 KiB")
 	}
 
 	provider, model := live.Utility, live.UtilModel

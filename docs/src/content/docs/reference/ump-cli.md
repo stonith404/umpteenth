@@ -64,7 +64,7 @@ ump llm [--model utility|agent] [--schema <file>] [--system <text>] [--max-token
 |---|---|
 | `--model utility` | The default. Uses the job's **Utility** model, which follows the one under **Settings → General → Default models**, or the run's own model when neither sets one. |
 | `--model agent` | Uses the run's own model, the one the agent works with |
-| `--schema <file>` | A JSON Schema file with an object at the top. `ump` prints the answer as indented JSON that matches it. |
+| `--schema <file>` | A JSON Schema file of up to 128 KiB with an object at the top. `ump` prints the answer as indented JSON that matches it. |
 | `--system <text>` | A system prompt |
 | `--max-tokens <n>` | The longest answer in tokens, 4096 by default and 16,000 at most |
 

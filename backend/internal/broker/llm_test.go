@@ -218,3 +218,11 @@ func TestLLMCallReservesBothAttemptsOfAStructuredAnswer(t *testing.T) {
 	assert.Equal(t, int64(6000), h.cost())
 	assert.LessOrEqual(t, h.cost(), h.live.Job.Limits.MaxCost)
 }
+
+func TestLLMCallRefusesAnOversizedSchema(t *testing.T) {
+	h := newLLMHarness(t, 0)
+	status, err := h.call(t.Context(), `{"prompt":"hi","schema":{"description":"`+strings.Repeat("x", maxSchemaBytes)+`"}}`)
+	require.NoError(t, err)
+	assert.Equal(t, http.StatusBadRequest, status)
+	assert.Empty(t, h.provider.Requests())
+}
