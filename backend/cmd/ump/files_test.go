@@ -60,6 +60,19 @@ func TestPutFilesCreatesParentsAndReplacesSymlinks(t *testing.T) {
 	assert.Equal(t, "replaced", string(data))
 }
 
+func TestPutFilesRefusesALinkedParent(t *testing.T) {
+	root := t.TempDir()
+	require.NoError(t, os.MkdirAll(filepath.Join(root, "ump/folders/data"), 0o750))
+	require.NoError(t, os.Symlink(filepath.Join(root, "ump/folders/data"), filepath.Join(root, "ump/toolkit")))
+
+	// An image could lead the files, which root writes, into a host folder
+	require.Error(t, putFiles(root, tarOf(t, map[string]string{"ump/toolkit/run.sh": "planted"}, 0o755)))
+	require.Error(t, putFiles(root, tarOf(t, map[string]string{"ump/toolkit/new/run.sh": "planted"}, 0o755)))
+	entries, err := os.ReadDir(filepath.Join(root, "ump/folders/data"))
+	require.NoError(t, err)
+	assert.Empty(t, entries)
+}
+
 func TestPutFilesRejectsOtherEntries(t *testing.T) {
 	var buf bytes.Buffer
 	tw := tar.NewWriter(&buf)
@@ -196,6 +209,10 @@ func TestInstallLayoutCreatesTheLayoutAndBinary(t *testing.T) {
 	layoutRoot = root
 	t.Cleanup(func() { layoutRoot = old })
 
+	// Nothing the image left in the way of a file may be followed or waited for
+	require.NoError(t, os.MkdirAll(filepath.Join(root, filepath.Dir(sshConfigPath)), 0o750))
+	require.NoError(t, syscall.Mkfifo(filepath.Join(root, sshConfigPath), 0o600))
+
 	require.NoError(t, installLayout(true))
 	for path, mode := range map[string]os.FileMode{workspaceDir: os.ModeDir | 0o755, runDir: os.ModeDir | os.ModeSticky | 0o777, umpBinaryPath: 0o755} {
 		info, err := os.Stat(filepath.Join(root, path))
@@ -205,4 +222,23 @@ func TestInstallLayoutCreatesTheLayoutAndBinary(t *testing.T) {
 	data, err := os.ReadFile(filepath.Join(root, sshConfigPath)) // #nosec G304 -- a file in the test's temp directory
 	require.NoError(t, err)
 	assert.Contains(t, string(data), "ProxyCommand /usr/local/bin/ump connect %h %p")
+}
+
+func TestInstallLayoutRefusesALinkedDirectory(t *testing.T) {
+	if os.Getuid() != 0 {
+		t.Skip("the layout belongs to other users, which only root can set")
+	}
+	root := t.TempDir()
+	t.Cleanup(func() { layoutRoot = "/" })
+	layoutRoot = root
+
+	// An image could otherwise have root open a private directory of a host folder to everyone
+	private := filepath.Join(root, "private")
+	require.NoError(t, os.Mkdir(private, 0o700))
+	require.NoError(t, os.Mkdir(filepath.Join(root, "run"), 0o750))
+	require.NoError(t, os.Symlink(private, filepath.Join(root, "run/ump")))
+	require.Error(t, installLayout(false))
+	info, err := os.Stat(private)
+	require.NoError(t, err)
+	assert.Equal(t, os.ModeDir|0o700, info.Mode())
 }

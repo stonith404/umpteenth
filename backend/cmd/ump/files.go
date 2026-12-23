@@ -110,8 +110,7 @@ func putFiles(root string, r io.Reader) error {
 		}
 		target := filepath.Join(root, clean)
 
-		// Create missing parents outermost first, so each new one belongs to the file's owner
-		if err := mkdirParents(root, clean, hdr.Uid, hdr.Gid); err != nil {
+		if err := makeDirs(root, path.Dir(clean), hdr.Uid, hdr.Gid); err != nil {
 			return err
 		}
 
@@ -139,30 +138,6 @@ func putFiles(root string, r io.Reader) error {
 			return err
 		}
 	}
-}
-
-// mkdirParents creates the missing directories above an absolute path with the given owner
-func mkdirParents(root, p string, uid, gid int) error {
-	var missing []string
-	for dir := path.Dir(p); dir != "/"; dir = path.Dir(dir) {
-		if _, err := os.Stat(filepath.Join(root, dir)); err == nil {
-			break
-		}
-		missing = append(missing, dir)
-	}
-	for i := len(missing) - 1; i >= 0; i-- {
-		dir := filepath.Join(root, missing[i])
-		if err := os.Mkdir(dir, 0o755); err != nil && !errors.Is(err, fs.ErrExist) { // #nosec G301 -- new parents get the mode the Docker adapter gives them
-			return err
-		}
-		if err := os.Chown(dir, uid, gid); err != nil {
-			return err
-		}
-		if err := os.Chmod(dir, 0o755); err != nil { // #nosec G302 -- the same mode the Docker adapter gives new parents
-			return err
-		}
-	}
-	return nil
 }
 
 // readFile copies a file, following symlinks, and fails when it is larger than limit bytes

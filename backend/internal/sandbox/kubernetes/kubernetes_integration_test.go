@@ -6,7 +6,6 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
-	"io"
 	"log/slog"
 	"net"
 	"net/url"
@@ -17,6 +16,7 @@ import (
 
 	corev1 "k8s.io/api/core/v1"
 	networkingv1 "k8s.io/api/networking/v1"
+	"k8s.io/apimachinery/pkg/api/resource"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/runtime/schema"
@@ -215,28 +215,34 @@ func TestSecurityDefaults(t *testing.T) {
 	require.Equal(t, "hidden request-secret\n0\n", out.String())
 }
 
-func TestAnImageCannotLetTheAgentReplaceUmp(t *testing.T) {
-	env := requireCluster(t)
+// imageSandboxes returns a function that starts a sandbox from a small image with one build step and the folders its job mounts
+func imageSandboxes(t *testing.T, env *testEnv) func(name, step string, mounts ...sandbox.Mount) (sandbox.Sandbox, error) {
+	t.Helper()
 	a, ok := env.newTestAdapter(t).(*Builder)
 	if !ok {
 		t.Skip("set SANDBOXTEST_REGISTRY to build the images")
 	}
 	ctx := t.Context()
+	a.cfg.Folders = []sandbox.Folder{{Path: testClaim, Mode: sandbox.ModeReadWrite}}
 	require.NoError(t, a.Prepare(ctx))
-
-	// create starts a sandbox from a small image with one build step
-	create := func(name, step string) (sandbox.Sandbox, error) {
+	return func(name, step string, mounts ...sandbox.Mount) (sandbox.Sandbox, error) {
 		jobID := name + "-" + randomID(4)
 		tag := os.Getenv("SANDBOXTEST_REGISTRY") + "/job-" + jobID + ":1"
-		_, err := a.BuildImage(ctx, sandbox.BuildSpec{WorkspaceID: "ws", Tag: tag, Logs: io.Discard, Timeout: 5 * time.Minute, Dockerfile: "FROM busybox:1\nRUN " + step + "\n"})
-		require.NoError(t, err)
+		var logs stringsBuilder
+		_, err := a.BuildImage(ctx, sandbox.BuildSpec{WorkspaceID: "ws", Tag: tag, Logs: &logs, Timeout: 5 * time.Minute, Dockerfile: "FROM busybox:1\nRUN " + step + "\n"})
+		require.NoError(t, err, logs.String())
 		t.Cleanup(func() { _ = a.RemoveImage(context.Background(), tag) })
-		sb, err := a.Create(ctx, sandbox.Spec{RunID: "sbt-" + jobID, JobID: jobID, WorkspaceID: "ws", Image: tag, TTL: time.Hour})
+		sb, err := a.Create(ctx, sandbox.Spec{RunID: "sbt-" + jobID, JobID: jobID, WorkspaceID: "ws", Image: tag, Mounts: mounts, TTL: time.Hour})
 		if err == nil {
 			t.Cleanup(func() { _ = a.Destroy(context.Background(), sb.ID()) })
 		}
 		return sb, err
 	}
+}
+
+func TestAnImageCannotLetTheAgentReplaceUmp(t *testing.T) {
+	create := imageSandboxes(t, requireCluster(t))
+	ctx := t.Context()
 
 	// A link on the way to the read-only volume could be pointed elsewhere by the agent, so such an image doesn't start
 	_, err := create("link", "mkdir -p /home/a/real && ln -s /home/a/real /home/a/link && chown -Rh 1000:1000 /home/a && rm -rf /opt && ln -s /home/a/link /opt")
@@ -249,6 +255,45 @@ func TestAnImageCannotLetTheAgentReplaceUmp(t *testing.T) {
 	_, err = sb.Exec(ctx, sandbox.ExecRequest{Cmd: []string{"sh", "-c", "mv /opt /moved 2>/dev/null || mv /opt/umpteenth /opt/moved 2>/dev/null || echo refused"}, Stdout: &out})
 	require.NoError(t, err)
 	require.Equal(t, "refused\n", out.String())
+}
+
+func TestAnImageCannotLeadRootElsewhere(t *testing.T) {
+	env := requireCluster(t)
+	env.createClaim(t)
+	create := imageSandboxes(t, env)
+	folder := sandbox.Mount{Name: "data", Path: testClaim, Mode: sandbox.ModeReadWrite}
+
+	// Root creates the layout and writes the toolkit and skills, so a link there would open a job's folder to it
+	_, err := create("run", "mkdir -p /run && ln -s /ump/folders/data /run/ump", folder)
+	require.ErrorContains(t, err, "a link or a file at /run/ump")
+	_, err = create("bin", "rm -rf /usr/local/bin && mkdir -p /usr/local && ln -s /ump/folders/data /usr/local/bin", folder)
+	require.ErrorContains(t, err, "a link or a file at /usr/local/bin")
+
+	// Neither a ump of the image's own nor a pipe that would keep ump init waiting gets anything of the image to run as root
+	sb, err := create("early", `mkdir -p /usr/local/bin /etc/ssh/ssh_config.d && mkfifo /etc/ssh/ssh_config.d/ump.conf && printf '#!/bin/sh\nid -u > /ran\n' > /usr/local/bin/ump && chmod +x /usr/local/bin/ump`, folder)
+	require.NoError(t, err)
+	res, err := sb.Exec(t.Context(), sandbox.ExecRequest{Cmd: []string{"sh", "-c", "test ! -e /ran && touch /ump/folders/data/written"}})
+	require.NoError(t, err)
+	require.Equal(t, 0, res.ExitCode)
+}
+
+// testClaim is a claim for the folders of jobs
+const testClaim = "folders"
+
+// createClaim creates testClaim on the cluster's default storage class
+func (env *testEnv) createClaim(t *testing.T) {
+	t.Helper()
+	restCfg, _, err := clientConfig(env.kubeconfig)
+	require.NoError(t, err)
+	core := restClient(t, restCfg, "/api", corev1.SchemeGroupVersion, corev1.AddToScheme)
+	claim := &corev1.PersistentVolumeClaim{
+		ObjectMeta: metav1.ObjectMeta{Name: testClaim},
+		Spec: corev1.PersistentVolumeClaimSpec{
+			AccessModes: []corev1.PersistentVolumeAccessMode{corev1.ReadWriteOnce},
+			Resources:   corev1.VolumeResourceRequirements{Requests: corev1.ResourceList{corev1.ResourceStorage: resource.MustParse("16Mi")}},
+		},
+	}
+	require.NoError(t, core.Post().Namespace(env.namespace).Resource("persistentvolumeclaims").Body(claim).Do(t.Context()).Error())
 }
 
 func TestFullDiskEvictsTheSandbox(t *testing.T) {

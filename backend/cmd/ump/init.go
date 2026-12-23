@@ -3,6 +3,7 @@ package main
 import (
 	"errors"
 	"flag"
+	"net"
 	"os"
 	"os/signal"
 	"strings"
@@ -12,6 +13,9 @@ import (
 
 // resolvConf is where the sandbox's resolvers are configured
 var resolvConf = "/etc/resolv.conf"
+
+// readySocket is an abstract socket the init process holds once --install is done, since the image could ship any file that stood for it
+const readySocket = "@umpteenth-init"
 
 func init() {
 	register("init", command{
@@ -28,8 +32,18 @@ func runInit(args []string) int {
 	ttl := flags.Duration("ttl", 0, "stop the sandbox after this long; zero means never")
 	install := flags.Bool("install", false, "first install ump at "+umpBinaryPath+" and create the sandbox layout, for adapters that cannot copy them in before the sandbox starts")
 	proxied := flags.Bool("proxied", false, "with --install, send SSH through the egress proxy")
+	ready := flags.Bool("ready", false, "exit with 0 if the sandbox's init process has finished --install, and with 1 if not")
 	if err := flags.Parse(args); err != nil {
 		return 2
+	}
+
+	if *ready {
+		conn, err := net.Dial("unix", readySocket)
+		if err != nil {
+			return 1
+		}
+		_ = conn.Close()
+		return 0
 	}
 
 	// A sandbox without its layout is useless, so a failure ends it right away and the adapter sees why
@@ -42,6 +56,12 @@ func runInit(args []string) int {
 			errorf("init", "failed to set up the sandbox: %v", err)
 			return 1
 		}
+		listener, err := net.Listen("unix", readySocket)
+		if err != nil {
+			errorf("init", "failed to report the sandbox as ready: %v", err)
+			return 1
+		}
+		defer func() { _ = listener.Close() }()
 	}
 
 	// Resolvers the adapter chose replace Docker's embedded DNS before any command runs, since gVisor can't reach it

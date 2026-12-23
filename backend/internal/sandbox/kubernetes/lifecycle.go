@@ -129,7 +129,7 @@ func (a *Adapter) create(ctx context.Context, spec sandbox.Spec) (sandbox.Sandbo
 	return sb, nil
 }
 
-// waitReady waits for the pod to run and for ump init to have installed the layout, which the first successful exec proves
+// waitReady waits for the pod to run and for ump init to have installed the layout
 func (s *podSandbox) waitReady(ctx context.Context) error {
 	ctx, cancel := context.WithTimeout(ctx, createTimeout)
 	defer cancel()
@@ -145,9 +145,8 @@ func (s *podSandbox) waitReady(ctx context.Context) error {
 			return err
 		}
 		if containerRunning(pod) {
-			// Installing ump is the last thing ump init does, so a working exec means the layout is complete
-			// Nothing but ump init has run in the sandbox yet, so running the installed copy as root is still safe here
-			res, err := s.run(ctx, []string{sandbox.UmpBinary, "help"}, nil, nil, nil)
+			// Asking our own copy keeps the image's /usr/local/bin/ump, which is there until ump init replaces it, from running as root
+			res, err := s.run(ctx, []string{bootstrapUmp, "init", "--ready"}, nil, nil, nil)
 			if err == nil && res == 0 {
 				return nil
 			}

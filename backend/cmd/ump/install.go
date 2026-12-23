@@ -4,8 +4,10 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"os"
 	"path/filepath"
+	"strings"
 )
 
 // Paths and ids of the sandbox layout, which must match internal/sandbox; ump keeps its own copy since it stays on the standard library
@@ -61,6 +63,35 @@ func pinOwnPath() error {
 	return os.Chmod("/", 0o755) // #nosec G302 -- every user has to get into the root directory
 }
 
+// makeDirs creates a directory below root and its missing parents with the given owner, leaving existing ones unchanged
+// It refuses a link on the way, since an image could lead root into a host folder or another user's directory with one
+func makeDirs(root, dir string, uid, gid int) error {
+	path := root
+	for name := range strings.SplitSeq(strings.Trim(dir, "/"), "/") {
+		path = filepath.Join(path, name)
+		info, err := os.Lstat(path)
+		if err == nil {
+			if !info.IsDir() {
+				return fmt.Errorf("the image has a link or a file at %s, which has to be a plain directory", path)
+			}
+			continue
+		}
+		if !errors.Is(err, fs.ErrNotExist) {
+			return err
+		}
+		if err := os.Mkdir(path, 0o755); err != nil { // #nosec G301 -- the mode the Docker adapter gives new directories
+			return err
+		}
+		if err := os.Chown(path, uid, gid); err != nil {
+			return err
+		}
+		if err := os.Chmod(path, 0o755); err != nil { // #nosec G302 -- the same mode, whatever the umask is
+			return err
+		}
+	}
+	return nil
+}
+
 // installLayout creates what the Docker adapter copies into a sandbox before it starts: the ump CLI, the agent's directories and the shim's run directory
 // Adapters that can only start a sandbox from its image, such as Kubernetes, have ump init do it instead, before any command can run
 func installLayout(proxied bool) error {
@@ -76,10 +107,10 @@ func installLayout(proxied bool) error {
 		{runDir, 0o777 | os.ModeSticky, 0},
 	}
 	for _, dir := range dirs {
-		path := filepath.Join(layoutRoot, dir.path)
-		if err := os.MkdirAll(path, 0o755); err != nil { // #nosec G301 -- the layout directories are world-readable like in every sandbox image
+		if err := makeDirs(layoutRoot, dir.path, 0, 0); err != nil {
 			return err
 		}
+		path := filepath.Join(layoutRoot, dir.path)
 		if err := os.Lchown(path, dir.uid, dir.uid); err != nil {
 			return err
 		}
@@ -90,8 +121,13 @@ func installLayout(proxied bool) error {
 
 	// Proxied sandboxes send SSH through the egress proxy, so git over SSH works without a route of their own
 	if proxied {
+		if err := makeDirs(layoutRoot, filepath.Dir(sshConfigPath), 0, 0); err != nil {
+			return err
+		}
+
+		// Whatever the image has there is removed rather than written to, since writing would follow a link and wait forever on a pipe
 		path := filepath.Join(layoutRoot, sshConfigPath)
-		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil { // #nosec G301 -- every user's ssh reads the directory
+		if err := os.RemoveAll(path); err != nil {
 			return err
 		}
 		if err := os.WriteFile(path, []byte(sshConfig), 0o644); err != nil { // #nosec G306 -- every user's ssh reads it
@@ -99,7 +135,9 @@ func installLayout(proxied bool) error {
 		}
 	}
 
-	// The binary comes last, so the adapter can take its presence as the sign the whole layout is in place
+	if err := makeDirs(layoutRoot, filepath.Dir(umpBinaryPath), 0, 0); err != nil {
+		return err
+	}
 	return copySelf(filepath.Join(layoutRoot, umpBinaryPath))
 }
 
