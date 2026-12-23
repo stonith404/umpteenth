@@ -81,6 +81,7 @@ A server that passes can fail in a **No network** job, and a command that only a
 
 Click **Test** in the server's row to connect to it and list its tools.
 Umpteenth caches the list for the tool picker in job settings, and the **Tools** column shows how many tools the last successful test found.
+It doesn't cache a list over 256 KiB, so job settings show no tool picker for such a server.
 A stdio test can take up to a minute while `npx` downloads the package.
 
 ## OAuth logins

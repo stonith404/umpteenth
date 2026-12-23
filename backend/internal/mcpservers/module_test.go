@@ -115,6 +115,27 @@ func TestAllValuesOfAServerShareOneExpansionLimit(t *testing.T) {
 	require.ErrorContains(t, err, "too large")
 }
 
+func TestOversizedToolListsAreNotCached(t *testing.T) {
+	m, ctx, _ := newTestModule(t)
+	server := addServer(t, m, ctx, serverBody{Name: "growing", Transport: "http", URL: "http://127.0.0.1:1/mcp"})
+	for _, tc := range []struct {
+		description int
+		cached      bool
+	}{
+		{description: 1000, cached: true},
+		{description: maxToolsCacheBytes},
+	} {
+		testutil.Exec(t, m.db, "UPDATE mcp_servers SET url = $1 WHERE id = $2", newDescribedServer(t, "t", strings.Repeat("x", tc.description)).URL+"/mcp", server.ID)
+		out, err := m.test(ctx, &idInput{ID: server.ID})
+		require.NoError(t, err)
+		require.True(t, out.Body.OK, out.Body.Error)
+		require.Len(t, out.Body.Tools, 1)
+		got, err := m.get(ctx, &idInput{ID: server.ID})
+		require.NoError(t, err)
+		require.Equal(t, tc.cached, got.Body.ToolsCachedAt != nil)
+	}
+}
+
 func TestStaleServerUpdateCannotRebindANewLogin(t *testing.T) {
 	m, ctx, wid := newTestModule(t)
 	server := addServer(t, m, ctx, serverBody{Name: "original", Transport: "http", URL: "http://127.0.0.1:1/mcp"})

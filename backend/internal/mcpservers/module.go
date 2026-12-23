@@ -431,6 +431,9 @@ type testOutput struct {
 	}
 }
 
+// maxToolsCacheBytes holds the tools of the largest common servers several times over
+const maxToolsCacheBytes = 256 << 10
+
 // test connects to the server, lists its tools and caches them; stdio servers are started in a temporary sandbox
 func (m *Module) test(ctx context.Context, in *idInput) (*testOutput, error) {
 	wid := principal.WorkspaceID(ctx)
@@ -507,8 +510,14 @@ func (m *Module) test(ctx context.Context, in *idInput) (*testOutput, error) {
 		out.Body.Error = connectError(err)
 	} else {
 		out.Body.OK = true
+
+		// Listing servers loads all of their cached tools, so an oversized list is only part of this answer and clears the one cached before
+		cached := mcpserversdb.SetToolsCacheParams{WorkspaceID: wid, ID: in.ID}
 		cache, _ := json.Marshal(out.Body.Tools)
-		_ = m.queries.SetToolsCache(ctx, mcpserversdb.SetToolsCacheParams{WorkspaceID: wid, ID: in.ID, ToolsCache: new(string(cache)), ToolsCachedAt: new(database.Now())})
+		if len(cache) <= maxToolsCacheBytes {
+			cached.ToolsCache, cached.ToolsCachedAt = new(string(cache)), new(database.Now())
+		}
+		_ = m.queries.SetToolsCache(ctx, cached)
 	}
 
 	// A server without a login is checked for OAuth again, so a test tells whether it needs one

@@ -27,8 +27,12 @@ type countingServer struct {
 }
 
 func newCountingServer(t *testing.T, tool string) *countingServer {
+	return newDescribedServer(t, tool, "")
+}
+
+func newDescribedServer(t *testing.T, tool, description string) *countingServer {
 	server := sdk.NewServer(&sdk.Implementation{Name: "counting", Version: "1"}, nil)
-	sdk.AddTool(server, &sdk.Tool{Name: tool}, func(context.Context, *sdk.CallToolRequest, struct{}) (*sdk.CallToolResult, any, error) {
+	sdk.AddTool(server, &sdk.Tool{Name: tool, Description: description}, func(context.Context, *sdk.CallToolRequest, struct{}) (*sdk.CallToolResult, any, error) {
 		return &sdk.CallToolResult{Content: []sdk.Content{&sdk.TextContent{Text: "done"}}}, nil, nil
 	})
 	handler := sdk.NewStreamableHTTPHandler(func(*http.Request) *sdk.Server { return server }, nil)
