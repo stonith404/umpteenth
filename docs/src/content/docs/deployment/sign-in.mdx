@@ -140,7 +140,7 @@ A `github` provider signs you in with a github.com account through a GitHub OAut
 </Steps>
 
 Any GitHub account can authorize an OAuth app, so Umpteenth refuses to start while a `github` provider names nobody in its allow or admin lists.
-`allowed_users` lists GitHub usernames, and `allowed_organizations` admits the active members of the listed organizations, so a pending invitation isn't enough.
+`allowed_users` lists GitHub usernames, and `allowed_organizations` admits the active members of the listed organizations, so a pending invitation or a billing manager role isn't enough.
 Everyone else lands back on the login page with "Your account is not allowed to use Umpteenth".
 
 If an organization restricts access for OAuth apps, an owner has to approve the app on GitHub, or Umpteenth turns the organization's members away.

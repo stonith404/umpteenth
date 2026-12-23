@@ -27,6 +27,8 @@ type fakeGitHub struct {
 	Emails []map[string]any
 	// Orgs maps an organization to the state of the account's membership in it
 	Orgs map[string]string
+	// OrgRoles maps an organization to the account's role in it, member when unset
+	OrgRoles map[string]string
 	// OrgIDs maps an organization name to the numeric ID of the organization that holds it, 1 when unset
 	OrgIDs map[string]int
 	// Holders maps a username or organization name to its public profile, which anyone can look up without signing in
@@ -38,12 +40,13 @@ type fakeGitHub struct {
 
 func newFakeGitHub(t *testing.T) *fakeGitHub {
 	f := &fakeGitHub{
-		User:    map[string]any{"id": 42, "login": "octocat", "name": "", "email": nil, "avatar_url": "https://avatars.example.com/42"},
-		Emails:  []map[string]any{{"email": "old@example.com", "primary": false, "verified": true}, {"email": "octocat@example.com", "primary": true, "verified": true}},
-		Orgs:    map[string]string{},
-		OrgIDs:  map[string]int{},
-		Holders: map[string]map[string]any{},
-		codes:   map[string]bool{},
+		User:     map[string]any{"id": 42, "login": "octocat", "name": "", "email": nil, "avatar_url": "https://avatars.example.com/42"},
+		Emails:   []map[string]any{{"email": "old@example.com", "primary": false, "verified": true}, {"email": "octocat@example.com", "primary": true, "verified": true}},
+		Orgs:     map[string]string{},
+		OrgRoles: map[string]string{},
+		OrgIDs:   map[string]int{},
+		Holders:  map[string]map[string]any{},
+		codes:    map[string]bool{},
 	}
 
 	mux := http.NewServeMux()
@@ -76,7 +79,7 @@ func newFakeGitHub(t *testing.T) *fakeGitHub {
 			w.WriteHeader(http.StatusNotFound)
 			return
 		}
-		writeJSON(w, map[string]any{"state": state, "organization": map[string]any{"login": r.PathValue("org"), "id": cmp.Or(f.OrgIDs[r.PathValue("org")], 1)}})
+		writeJSON(w, map[string]any{"state": state, "role": cmp.Or(f.OrgRoles[r.PathValue("org")], "member"), "organization": map[string]any{"login": r.PathValue("org"), "id": cmp.Or(f.OrgIDs[r.PathValue("org")], 1)}})
 	}))
 	mux.HandleFunc("GET /users/{name}", func(w http.ResponseWriter, r *http.Request) {
 		f.mu.Lock()
@@ -158,6 +161,27 @@ func TestGitHubSignsInActiveOrganizationMembers(t *testing.T) {
 	f.Orgs["initech"] = "active"
 	_, err = signIn(t, svc, "github", f)
 	require.NoError(t, err)
+}
+
+func TestGitHubRefusesBillingManagersOfListedOrganizations(t *testing.T) {
+	for name, cfg := range map[string]ProviderConfig{
+		"allowed_organizations": {AllowedOrganizations: []string{"acme"}},
+		"admin_organizations":   {AdminOrganizations: []string{"acme"}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newFakeGitHub(t)
+			svc := newGitHubTestService(t, f, cfg)
+
+			// GitHub reports the membership of someone who only manages the billing as active too
+			f.Orgs["acme"], f.OrgRoles["acme"] = "active", "billing_manager"
+			_, err := signIn(t, svc, "github", f)
+			require.True(t, apperror.IsCode(err, apperror.CodeForbidden), "got %v", err)
+
+			f.OrgRoles["acme"] = "admin"
+			_, err = signIn(t, svc, "github", f)
+			require.NoError(t, err)
+		})
+	}
 }
 
 func TestGitHubRejectsOtherAccounts(t *testing.T) {

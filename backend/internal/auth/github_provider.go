@@ -155,6 +155,7 @@ func (p *githubProvider) memberOfAny(ctx context.Context, client *http.Client, o
 		// An invitation that wasn't accepted yet leaves the membership pending
 		var membership struct {
 			State        string `json:"state"`
+			Role         string `json:"role"`
 			Organization struct {
 				ID int64 `json:"id"`
 			} `json:"organization"`
@@ -165,7 +166,9 @@ func (p *githubProvider) memberOfAny(ctx context.Context, client *http.Client, o
 		}
 
 		// Only an active membership counts, and only with the organization's ID, which the listed name is tied to
-		if !found || membership.State != "active" || membership.Organization.ID == 0 {
+		// Someone who only manages the organization's billing is active too, but GitHub gives them a role of their own
+		isMember := membership.Role == "member" || membership.Role == "admin"
+		if !found || membership.State != "active" || !isMember || membership.Organization.ID == 0 {
 			continue
 		}
 
