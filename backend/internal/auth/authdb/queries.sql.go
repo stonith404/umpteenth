@@ -181,12 +181,13 @@ func (q *Queries) CreateSession(ctx context.Context, arg CreateSessionParams) er
 }
 
 const createSignInLink = `-- name: CreateSignInLink :exec
-INSERT INTO sign_in_links (token_hash, user_id, created_at, expires_at) VALUES ($1, $2, $3, $4)
+INSERT INTO sign_in_links (token_hash, user_id, created_by, created_at, expires_at) VALUES ($1, $2, $3, $4, $5)
 `
 
 type CreateSignInLinkParams struct {
 	TokenHash string
 	UserID    string
+	CreatedBy string
 	CreatedAt int64
 	ExpiresAt int64
 }
@@ -196,6 +197,7 @@ func (q *Queries) CreateSignInLink(ctx context.Context, arg CreateSignInLinkPara
 	_, err := q.db.ExecContext(ctx, createSignInLink,
 		arg.TokenHash,
 		arg.UserID,
+		arg.CreatedBy,
 		arg.CreatedAt,
 		arg.ExpiresAt,
 	)
@@ -504,7 +506,9 @@ func (q *Queries) TakePasskeyCeremony(ctx context.Context, arg TakePasskeyCeremo
 }
 
 const takeSignInLink = `-- name: TakeSignInLink :one
-DELETE FROM sign_in_links WHERE token_hash = $1 AND expires_at > $2 RETURNING user_id
+DELETE FROM sign_in_links WHERE token_hash = $1 AND expires_at > $2
+  AND EXISTS (SELECT 1 FROM users creator WHERE creator.id = sign_in_links.created_by AND creator.is_admin AND creator.disabled_at IS NULL)
+RETURNING user_id
 `
 
 type TakeSignInLinkParams struct {
@@ -514,6 +518,7 @@ type TakeSignInLinkParams struct {
 
 // unscoped: a sign-in link is known only by its token
 // Taking it deletes it, so the link signs in once
+// Its creator must still be an instance admin, or a link they kept would let them back into an account with more rights than they have left
 func (q *Queries) TakeSignInLink(ctx context.Context, arg TakeSignInLinkParams) (string, error) {
 	row := q.db.QueryRowContext(ctx, takeSignInLink, arg.TokenHash, arg.Now)
 	var user_id string

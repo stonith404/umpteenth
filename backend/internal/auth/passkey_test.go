@@ -320,11 +320,11 @@ func TestPasskeyAccountsSignUpThroughInviteLinks(t *testing.T) {
 
 func TestSignInLinksLetNewAccountsAddPasskeys(t *testing.T) {
 	svc, _ := newPasskeyTestService(t, false)
-	_, _, err := signUp(t, svc, newSoftAuthenticator(), SignUp{Name: "Admin"})
+	admin, _, err := signUp(t, svc, newSoftAuthenticator(), SignUp{Name: "Admin"})
 	require.NoError(t, err)
 
 	// An instance admin creates the account, whose address counts as verified since the admin typed it in
-	user, link, err := svc.CreatePasskeyUser(t.Context(), "Grace", "grace@example.com", false)
+	user, link, err := svc.CreatePasskeyUser(t.Context(), admin.UserID, "Grace", "grace@example.com", false)
 	require.NoError(t, err)
 	require.True(t, user.EmailVerified)
 	require.Contains(t, link.URL, testAppURL+SignInLinkPath)
@@ -350,12 +350,36 @@ func TestSignInLinksLetNewAccountsAddPasskeys(t *testing.T) {
 	require.Equal(t, user.ID, signedIn.UserID)
 
 	// A new link replaces the one before it
-	first, err := svc.CreateSignInLink(t.Context(), user.ID)
+	first, err := svc.CreateSignInLink(t.Context(), admin.UserID, user.ID)
 	require.NoError(t, err)
-	_, err = svc.CreateSignInLink(t.Context(), user.ID)
+	_, err = svc.CreateSignInLink(t.Context(), admin.UserID, user.ID)
 	require.NoError(t, err)
 	_, _, err = svc.UseSignInLink(t.Context(), first.URL[len(testAppURL+SignInLinkPath):])
 	require.True(t, apperror.IsCode(err, apperror.CodeNotFound))
+}
+
+func TestSignInLinksEndWithTheirCreatorsAdminRights(t *testing.T) {
+	svc, _ := newPasskeyTestService(t, false)
+	h := &handler{service: svc}
+	first, _, err := signUp(t, svc, newSoftAuthenticator(), SignUp{Name: "First admin"})
+	require.NoError(t, err)
+
+	for name, revoke := range map[string]func(userID string) error{
+		"demoted":     func(userID string) error { return h.setAdmin(t.Context(), first, userID, false) },
+		"deactivated": func(userID string) error { return h.setDeactivated(t.Context(), first, userID, true) },
+	} {
+		t.Run(name, func(t *testing.T) {
+			second, _, err := svc.CreatePasskeyUser(t.Context(), first.UserID, "Second admin", "", true)
+			require.NoError(t, err)
+			_, link, err := svc.CreatePasskeyUser(t.Context(), second.ID, "Third admin", "", true)
+			require.NoError(t, err)
+
+			// The link they kept would otherwise sign them in as an admin again
+			require.NoError(t, revoke(second.ID))
+			_, _, err = svc.UseSignInLink(t.Context(), link.URL[len(testAppURL+SignInLinkPath):])
+			require.True(t, apperror.IsCode(err, apperror.CodeNotFound), "got %v", err)
+		})
+	}
 }
 
 func TestAccountsKeepTheirLastPasskey(t *testing.T) {
@@ -386,7 +410,7 @@ func TestProviderAccountsHaveNoPasskeys(t *testing.T) {
 
 	_, _, err = svc.BeginAddPasskey(t.Context(), p.UserID)
 	require.True(t, apperror.IsCode(err, apperror.CodeConflict))
-	_, err = svc.CreateSignInLink(t.Context(), p.UserID)
+	_, err = svc.CreateSignInLink(t.Context(), p.UserID, p.UserID)
 	require.True(t, apperror.IsCode(err, apperror.CodeConflict))
 	_, err = svc.UpdateProfile(t.Context(), p.UserID, "New name", "")
 	require.True(t, apperror.IsCode(err, apperror.CodeConflict))

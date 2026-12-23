@@ -160,7 +160,8 @@ func (h *handler) createUser(ctx context.Context, in *createUserInput) (*createU
 	if name == "" {
 		return nil, apperror.InvalidField("name", "required", "is required")
 	}
-	user, link, err := h.service.CreatePasskeyUser(ctx, name, strings.TrimSpace(in.Body.Email), in.Body.IsAdmin)
+	p, _ := principal.From(ctx)
+	user, link, err := h.service.CreatePasskeyUser(ctx, p.UserID, name, strings.TrimSpace(in.Body.Email), in.Body.IsAdmin)
 	if err != nil {
 		return nil, err
 	}
@@ -182,7 +183,8 @@ type signInLinkOutput struct {
 }
 
 func (h *handler) createSignInLink(ctx context.Context, in *userIDInput) (*signInLinkOutput, error) {
-	link, err := h.service.CreateSignInLink(ctx, in.ID)
+	p, _ := principal.From(ctx)
+	link, err := h.service.CreateSignInLink(ctx, p.UserID, in.ID)
 	if err != nil {
 		return nil, err
 	}

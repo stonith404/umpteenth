@@ -318,6 +318,7 @@ type Setting struct {
 type SignInLink struct {
 	TokenHash string
 	UserID    string
+	CreatedBy string
 	CreatedAt int64
 	ExpiresAt int64
 }

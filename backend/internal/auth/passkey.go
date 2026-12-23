@@ -511,7 +511,7 @@ func (s *Service) UpdateProfile(ctx context.Context, userID, name, email string)
 }
 
 // CreatePasskeyUser creates a passkey account and a sign-in link through which its owner adds their first passkey
-func (s *Service) CreatePasskeyUser(ctx context.Context, name, email string, admin bool) (authdb.User, SignInLink, error) {
+func (s *Service) CreatePasskeyUser(ctx context.Context, createdBy, name, email string, admin bool) (authdb.User, SignInLink, error) {
 	_, err := s.relyingParty()
 	if err != nil {
 		return authdb.User{}, SignInLink{}, err
@@ -524,15 +524,15 @@ func (s *Service) CreatePasskeyUser(ctx context.Context, name, email string, adm
 	if err != nil {
 		return authdb.User{}, SignInLink{}, fmt.Errorf("failed to create user: %w", err)
 	}
-	link, err := s.CreateSignInLink(ctx, user.ID)
+	link, err := s.CreateSignInLink(ctx, createdBy, user.ID)
 	if err != nil {
 		return authdb.User{}, SignInLink{}, err
 	}
 	return user, link, nil
 }
 
-// CreateSignInLink gives a passkey account a new sign-in link, which replaces the ones it had
-func (s *Service) CreateSignInLink(ctx context.Context, userID string) (SignInLink, error) {
+// CreateSignInLink gives a passkey account a new sign-in link, which replaces the ones it had and works while createdBy is an instance admin
+func (s *Service) CreateSignInLink(ctx context.Context, createdBy, userID string) (SignInLink, error) {
 	_, err := s.relyingParty()
 	if err != nil {
 		return SignInLink{}, err
@@ -562,7 +562,7 @@ func (s *Service) CreateSignInLink(ctx context.Context, userID string) (SignInLi
 		if err != nil {
 			return fmt.Errorf("failed to replace sign-in links: %w", err)
 		}
-		err = q.CreateSignInLink(ctx, authdb.CreateSignInLinkParams{TokenHash: crypto.HashToken(token), UserID: userID, CreatedAt: now, ExpiresAt: expiresAt})
+		err = q.CreateSignInLink(ctx, authdb.CreateSignInLinkParams{TokenHash: crypto.HashToken(token), UserID: userID, CreatedBy: createdBy, CreatedAt: now, ExpiresAt: expiresAt})
 		if err != nil {
 			return fmt.Errorf("failed to create sign-in link: %w", err)
 		}

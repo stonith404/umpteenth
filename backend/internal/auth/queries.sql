@@ -124,7 +124,7 @@ DELETE FROM passkey_ceremonies WHERE expires_at <= sqlc.arg(now);
 
 -- name: CreateSignInLink :exec
 -- unscoped: sign-in links belong to users, who are instance-wide
-INSERT INTO sign_in_links (token_hash, user_id, created_at, expires_at) VALUES (sqlc.arg(token_hash), sqlc.arg(user_id), sqlc.arg(created_at), sqlc.arg(expires_at));
+INSERT INTO sign_in_links (token_hash, user_id, created_by, created_at, expires_at) VALUES (sqlc.arg(token_hash), sqlc.arg(user_id), sqlc.arg(created_by), sqlc.arg(created_at), sqlc.arg(expires_at));
 
 -- name: DeleteUserSignInLinks :exec
 -- unscoped: sign-in links belong to users, who are instance-wide
@@ -133,7 +133,10 @@ DELETE FROM sign_in_links WHERE user_id = sqlc.arg(user_id);
 -- name: TakeSignInLink :one
 -- unscoped: a sign-in link is known only by its token
 -- Taking it deletes it, so the link signs in once
-DELETE FROM sign_in_links WHERE token_hash = sqlc.arg(token_hash) AND expires_at > sqlc.arg(now) RETURNING user_id;
+-- Its creator must still be an instance admin, or a link they kept would let them back into an account with more rights than they have left
+DELETE FROM sign_in_links WHERE token_hash = sqlc.arg(token_hash) AND expires_at > sqlc.arg(now)
+  AND EXISTS (SELECT 1 FROM users creator WHERE creator.id = sign_in_links.created_by AND creator.is_admin AND creator.disabled_at IS NULL)
+RETURNING user_id;
 
 -- name: DeleteExpiredSignInLinks :exec
 -- unscoped: sign-in links are instance-wide
