@@ -234,9 +234,10 @@ func (r *recorder) Write(p []byte) (int, error) {
 	if r.status == 0 {
 		r.status = http.StatusOK
 	}
+	// The rest is dropped without an error, since Huma panics when it can't write a response and nothing recovers that on the SDK's goroutine
 	if r.body.Len()+len(p) > maxResponseBytes {
 		r.overflow = true
-		return 0, fmt.Errorf("response exceeds %d bytes", maxResponseBytes)
+		return len(p), nil
 	}
 	return r.body.Write(p)
 }

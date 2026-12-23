@@ -7,6 +7,8 @@ import (
 	"encoding/json"
 	"io"
 	"net/http"
+	"net/http/httptest"
+	"strings"
 	"testing"
 
 	"github.com/danielgtaylor/huma/v2"
@@ -94,6 +96,20 @@ func TestResultIsWhatTheAgentReads(t *testing.T) {
 	rec.WriteHeader(http.StatusBadGateway)
 	_, _ = rec.Write([]byte("<html>"))
 	assert.Equal(t, "The request failed with status 502", text(result(rec)))
+}
+
+func TestResultReportsAResponseThatIsTooLarge(t *testing.T) {
+	handler, api := humatest.New(t)
+	huma.Register(api, huma.Operation{OperationID: "l", Method: http.MethodGet, Path: "/l"}, func(context.Context, *struct{}) (*struct{ Body string }, error) {
+		return &struct{ Body string }{Body: strings.Repeat("x", maxResponseBytes)}, nil
+	})
+
+	// Huma panics when the response can't be written, which would end the whole server
+	rec := newRecorder()
+	handler.ServeHTTP(rec, httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/l", nil))
+	res := result(rec)
+	assert.True(t, res.IsError)
+	assert.Contains(t, res.Content[0].(*mcp.TextContent).Text, "too large")
 }
 
 // specWith registers one operation on a fresh API and returns its spec
