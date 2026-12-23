@@ -680,7 +680,9 @@ func (r *Runner) heartbeat(ctx context.Context, runID string, cancel context.Can
 			return
 		case <-ticker.C:
 			cancelRequested, err := r.d.Runs.Heartbeat(ctx, runID)
-			if err == nil && cancelRequested {
+
+			// A run whose workspace was deleted while it started has no row left that anyone could cancel or count it by
+			if cancelRequested || database.IsNotFound(err) {
 				cancel(errCancelled)
 			}
 		}
