@@ -9,23 +9,6 @@ import (
 	"context"
 )
 
-const countUnfinishedBuilds = `-- name: CountUnfinishedBuilds :one
-SELECT COUNT(*) FROM images
-WHERE job_id = $1 AND status IN ('queued', 'building') AND COALESCE(started_at, created_at) > $2
-`
-
-type CountUnfinishedBuildsParams struct {
-	JobID string
-	Since *int64
-}
-
-func (q *Queries) CountUnfinishedBuilds(ctx context.Context, arg CountUnfinishedBuildsParams) (int64, error) {
-	row := q.db.QueryRowContext(ctx, countUnfinishedBuilds, arg.JobID, arg.Since)
-	var count int64
-	err := row.Scan(&count)
-	return count, err
-}
-
 const createImage = `-- name: CreateImage :exec
 INSERT INTO images (id, job_id, dockerfile_hash, dockerfile, status, created_at)
 VALUES ($1, $2, $3, $4, 'queued', $5)
@@ -227,14 +210,18 @@ func (q *Queries) ListImagesForGC(ctx context.Context) ([]ListImagesForGCRow, er
 	return items, nil
 }
 
-const lockJobBuilds = `-- name: LockJobBuilds :exec
-UPDATE jobs SET updated_at = updated_at WHERE id = $1
+const lockOwnerBuilds = `-- name: LockOwnerBuilds :exec
+UPDATE workspaces SET name = name WHERE id = (
+  SELECT MIN(w.id) FROM workspaces w WHERE w.id = (SELECT j.workspace_id FROM jobs j WHERE j.id = $1) OR w.id IN (
+    SELECT sibling.workspace_id FROM jobs j JOIN workspace_members o ON o.workspace_id = j.workspace_id AND o.role = 'owner'
+    JOIN workspace_members sibling ON sibling.user_id = o.user_id AND sibling.role = 'owner'
+    WHERE j.id = $1))
 `
 
 // unscoped: callers pass a job they already reached through its workspace
-// Rewriting a column with itself locks the job's row, so concurrent build requests of one job take turns and see each other's builds
-func (q *Queries) LockJobBuilds(ctx context.Context, jobID string) error {
-	_, err := q.db.ExecContext(ctx, lockJobBuilds, jobID)
+// Writing one row that all workspaces of an owner agree on makes concurrent build requests take turns and see each other's builds
+func (q *Queries) LockOwnerBuilds(ctx context.Context, jobID string) error {
+	_, err := q.db.ExecContext(ctx, lockOwnerBuilds, jobID)
 	return err
 }
 
@@ -320,6 +307,61 @@ func (q *Queries) RecentDockerfileHashes(ctx context.Context, jobID string) ([]*
 			return nil, err
 		}
 		items = append(items, dockerfile_hash)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const unfinishedOwnerBuilds = `-- name: UnfinishedOwnerBuilds :many
+SELECT i.id, i.job_id, i.dockerfile_hash, i.dockerfile, i.base_digest, i.status, i.ref, i.digest, i.size_bytes, i.error, i.log_key, i.created_at, i.started_at, i.finished_at FROM images i JOIN jobs b ON b.id = i.job_id
+WHERE ((i.status = 'building' AND i.started_at > $1) OR (i.status = 'queued' AND i.created_at > $2))
+  AND (b.workspace_id = (SELECT j.workspace_id FROM jobs j WHERE j.id = $3) OR b.workspace_id IN (
+    SELECT sibling.workspace_id FROM jobs j JOIN workspace_members o ON o.workspace_id = j.workspace_id AND o.role = 'owner'
+    JOIN workspace_members sibling ON sibling.user_id = o.user_id AND sibling.role = 'owner'
+    WHERE j.id = $3))
+`
+
+type UnfinishedOwnerBuildsParams struct {
+	StartedSince *int64
+	QueuedSince  int64
+	JobID        string
+}
+
+// unscoped: callers pass a job they already reached through its workspace
+// Returns the unfinished builds over all workspaces of the owner of the job's workspace, which count together like the run slots do
+func (q *Queries) UnfinishedOwnerBuilds(ctx context.Context, arg UnfinishedOwnerBuildsParams) ([]Image, error) {
+	rows, err := q.db.QueryContext(ctx, unfinishedOwnerBuilds, arg.StartedSince, arg.QueuedSince, arg.JobID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []Image{}
+	for rows.Next() {
+		var i Image
+		if err := rows.Scan(
+			&i.ID,
+			&i.JobID,
+			&i.DockerfileHash,
+			&i.Dockerfile,
+			&i.BaseDigest,
+			&i.Status,
+			&i.Ref,
+			&i.Digest,
+			&i.SizeBytes,
+			&i.Error,
+			&i.LogKey,
+			&i.CreatedAt,
+			&i.StartedAt,
+			&i.FinishedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
 	}
 	if err := rows.Close(); err != nil {
 		return nil, err

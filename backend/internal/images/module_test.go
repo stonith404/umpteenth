@@ -79,6 +79,17 @@ func (h *harness) seedReadyImage(t *testing.T, createdAt int64) imagesdb.Image {
 	return img
 }
 
+// fillOwnerLimit queues as many builds of other Dockerfiles as an owner may have, without their build tasks
+func (h *harness) fillOwnerLimit(t *testing.T, createdAt int64) {
+	t.Helper()
+	for i := range maxUnfinishedBuilds {
+		dockerfile := fmt.Sprintf("%sRUN echo %d\n", testDockerfile, i)
+		require.NoError(t, h.m.queries.CreateImage(t.Context(), imagesdb.CreateImageParams{
+			ID: database.NewID(), JobID: h.jobID, DockerfileHash: playbook.HashDockerfile(dockerfile), Dockerfile: dockerfile, CreatedAt: createdAt,
+		}))
+	}
+}
+
 func (h *harness) status(t *testing.T, id string) string {
 	t.Helper()
 	img, err := h.m.queries.GetImage(context.Background(), id)
@@ -261,6 +272,62 @@ func TestRequestBuildReusesAndLimitsUnfinishedBuilds(t *testing.T) {
 	require.NoError(t, err)
 }
 
+// More jobs or workspaces must not get an owner a larger share of the build queue, while a run still gets its image once it is its turn
+func TestBuildsOfOneOwnerShareTheLimitOverAllJobs(t *testing.T) {
+	h := newHarness(t)
+	release := make(chan struct{})
+	h.builder.OnBuild(func(sandbox.BuildSpec) error {
+		<-release
+		return nil
+	})
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+	owner, first, second := testutil.SeedUser(t, h.db), testutil.SeedWorkspace(t, h.db), testutil.SeedWorkspace(t, h.db)
+	testutil.SeedMember(t, h.db, first, owner, "owner")
+	testutil.SeedMember(t, h.db, second, owner, "owner")
+
+	for range maxUnfinishedBuilds {
+		_, err := h.m.requestBuild(ctx, testutil.SeedJob(t, h.db, first, "skip"), testDockerfile)
+		require.NoError(t, err)
+	}
+	job := h.job()
+	job.ID = testutil.SeedJob(t, h.db, second, "skip")
+	_, err := h.m.requestBuild(ctx, job.ID, testDockerfile)
+	require.True(t, apperror.IsCode(err, apperror.CodeRateLimited), "got %v", err)
+
+	// Another owner's build still gets into the queue
+	_, err = h.m.requestBuild(ctx, h.jobID, testDockerfile)
+	require.NoError(t, err)
+
+	// The builds only go on once the run waits
+	_, id, err := h.m.ResolveImage(ctx, job, func() { close(release) })
+	require.NoError(t, err)
+	assert.Equal(t, StatusReady, h.status(t, id))
+}
+
+func TestWaitingForABuildSlotTakesAnImageThatGotReadyMeanwhile(t *testing.T) {
+	h := newHarness(t)
+	h.fillOwnerLimit(t, database.Now())
+
+	// Someone else's rebuild of the same Dockerfile finishes while the run waits for its turn
+	var ready imagesdb.Image
+	_, id, err := h.m.ResolveImage(t.Context(), h.job(), func() {
+		time.AfterFunc(waitPoll/2, func() { ready = h.seedReadyImage(t, database.Now()) })
+	})
+	require.NoError(t, err)
+	assert.Equal(t, ready.ID, id)
+}
+
+func TestBuildsThatLostTheirTaskGiveTheirSlotBack(t *testing.T) {
+	h := newHarness(t)
+	h.fillOwnerLimit(t, database.Now()-staleAfter.Milliseconds()-60_000)
+	ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
+	defer cancel()
+
+	_, _, err := h.m.ResolveImage(ctx, h.job(), func() {})
+	require.NoError(t, err)
+}
+
 func TestRequestBuildLimitHoldsForConcurrentRequests(t *testing.T) {
 	h := newHarness(t)
 	h.holdBuilds(t)
@@ -291,7 +358,7 @@ func TestReplicaWithoutBuilderTakesNoBuilds(t *testing.T) {
 	})
 	jobID := testutil.SeedJob(t, db, testutil.SeedWorkspace(t, db), "skip")
 
-	id, err := m.queueBuild(context.Background(), jobID, testDockerfile)
+	id, err := m.requestBuild(context.Background(), jobID, testDockerfile)
 	require.NoError(t, err)
 	time.Sleep(time.Second)
 	img, err := m.queries.GetImage(context.Background(), id)

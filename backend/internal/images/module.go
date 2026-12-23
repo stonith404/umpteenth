@@ -43,7 +43,7 @@ const (
 	staleAfter = buildTimeout + 10*time.Minute
 	// builderCapability is what replicas that can build images advertise to the build taskpool
 	builderCapability = "builder"
-	// maxUnfinishedBuilds is how many builds of one job rebuilds and playbook saves may keep queued or building at once
+	// maxUnfinishedBuilds is how many builds one workspace owner may keep queued or building at once
 	maxUnfinishedBuilds = 3
 )
 
@@ -177,6 +177,10 @@ func (m *Module) ResolveImage(ctx context.Context, job runner.JobConfig, onWait 
 	for {
 		img, err := m.queries.LatestImageForHash(ctx, imagesdb.LatestImageForHashParams{JobID: job.ID, DockerfileHash: job.DockerfileHash})
 		if database.IsNotFound(err) {
+			if !waited {
+				waited = true
+				onWait()
+			}
 			_, err = m.queueBuild(ctx, job.ID, job.Dockerfile)
 			if err != nil {
 				return "", "", err
@@ -239,8 +243,7 @@ func (m *Module) Verify(ctx context.Context, jobID, dockerfile string) error {
 		switch {
 		case database.IsNotFound(err) || (err == nil && img.Status == StatusFailed && !queued):
 			// An earlier failure may have been transient, so this Dockerfile gets one fresh build of its own
-			queued = true
-			_, err = m.queueBuild(ctx, jobID, dockerfile)
+			queued, err = m.queueBuild(ctx, jobID, dockerfile)
 			if err != nil {
 				return err
 			}

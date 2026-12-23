@@ -70,6 +70,7 @@ With **Self-improve** on, reflection moves packages the agent installed by hand 
 
 Umpteenth builds each Dockerfile once and reuses the image for every run until the Dockerfile changes.
 **Log** in the **Builds** list below the editor opens a build's output, live while the build runs.
+A workspace owner can have three builds queued or running at once, counted over all of their workspaces, and a run that needs another one waits until there is room.
 
 Each build pulls the `FROM` image, so click **Rebuild** after a new version of the base image comes out, for example after you [upgrade Umpteenth](../../deployment/upgrading/).
 Runs keep using the last good build of the Dockerfile while a rebuild runs, and if it fails.

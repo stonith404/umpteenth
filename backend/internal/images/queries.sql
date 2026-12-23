@@ -11,14 +11,24 @@ SELECT * FROM images WHERE job_id = sqlc.arg(job_id) AND dockerfile_hash = sqlc.
 -- name: LatestReadyImageForHash :one
 SELECT * FROM images WHERE job_id = sqlc.arg(job_id) AND dockerfile_hash = sqlc.arg(dockerfile_hash) AND status = 'ready' ORDER BY created_at DESC, id DESC LIMIT 1;
 
--- name: LockJobBuilds :exec
+-- name: LockOwnerBuilds :exec
 -- unscoped: callers pass a job they already reached through its workspace
--- Rewriting a column with itself locks the job's row, so concurrent build requests of one job take turns and see each other's builds
-UPDATE jobs SET updated_at = updated_at WHERE id = sqlc.arg(job_id);
+-- Writing one row that all workspaces of an owner agree on makes concurrent build requests take turns and see each other's builds
+UPDATE workspaces SET name = name WHERE id = (
+  SELECT MIN(w.id) FROM workspaces w WHERE w.id = (SELECT j.workspace_id FROM jobs j WHERE j.id = sqlc.arg(job_id)) OR w.id IN (
+    SELECT sibling.workspace_id FROM jobs j JOIN workspace_members o ON o.workspace_id = j.workspace_id AND o.role = 'owner'
+    JOIN workspace_members sibling ON sibling.user_id = o.user_id AND sibling.role = 'owner'
+    WHERE j.id = sqlc.arg(job_id)));
 
--- name: CountUnfinishedBuilds :one
-SELECT COUNT(*) FROM images
-WHERE job_id = sqlc.arg(job_id) AND status IN ('queued', 'building') AND COALESCE(started_at, created_at) > sqlc.arg(since);
+-- name: UnfinishedOwnerBuilds :many
+-- unscoped: callers pass a job they already reached through its workspace
+-- Returns the unfinished builds over all workspaces of the owner of the job's workspace, which count together like the run slots do
+SELECT i.* FROM images i JOIN jobs b ON b.id = i.job_id
+WHERE ((i.status = 'building' AND i.started_at > sqlc.arg(started_since)) OR (i.status = 'queued' AND i.created_at > sqlc.arg(queued_since)))
+  AND (b.workspace_id = (SELECT j.workspace_id FROM jobs j WHERE j.id = sqlc.arg(job_id)) OR b.workspace_id IN (
+    SELECT sibling.workspace_id FROM jobs j JOIN workspace_members o ON o.workspace_id = j.workspace_id AND o.role = 'owner'
+    JOIN workspace_members sibling ON sibling.user_id = o.user_id AND sibling.role = 'owner'
+    WHERE j.id = sqlc.arg(job_id)));
 
 -- name: MarkBuilding :exec
 UPDATE images SET status = 'building', started_at = sqlc.arg(started_at), base_digest = sqlc.narg(base_digest), log_key = sqlc.narg(log_key)

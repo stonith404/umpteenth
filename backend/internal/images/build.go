@@ -25,31 +25,33 @@ import (
 	"github.com/stonith404/umpteenth/backend/internal/storage"
 )
 
-// queueBuild creates an image row for the Dockerfile and submits its build task
-func (m *Module) queueBuild(ctx context.Context, jobID, dockerfile string) (string, error) {
-	id := database.NewID()
-	err := m.queries.CreateImage(ctx, imagesdb.CreateImageParams{ID: id, JobID: jobID, DockerfileHash: playbook.HashDockerfile(dockerfile), Dockerfile: dockerfile, CreatedAt: database.Now()})
-	if err != nil {
-		return "", fmt.Errorf("failed to create image: %w", err)
+// queueBuild requests a build that a run or reflection needs and reports whether it was queued
+// While the owner's other builds take up the limit it only waits a moment, since the caller must look for an image that got ready meanwhile before it asks again
+func (m *Module) queueBuild(ctx context.Context, jobID, dockerfile string) (bool, error) {
+	_, err := m.requestBuild(ctx, jobID, dockerfile)
+	if !apperror.IsCode(err, apperror.CodeRateLimited) {
+		return err == nil, err
 	}
-	err = m.submit(ctx, id)
-	if err != nil {
-		return "", err
+	select {
+	case <-ctx.Done():
+		return false, ctx.Err()
+	case <-time.After(waitPoll):
+		return false, nil
 	}
-	return id, nil
 }
 
-// requestBuild queues a build that a rebuild or a playbook save asks for, which anyone in the workspace can repeat at will
-// It returns the unfinished build of the same Dockerfile instead of queueing another, and refuses more than maxUnfinishedBuilds of one job, so nobody floods the build queue all replicas share
+// requestBuild creates an image row for the Dockerfile and submits its build task, which anyone in the workspace can ask for at will
+// It returns the unfinished build of the same Dockerfile instead of queueing another, and refuses more than maxUnfinishedBuilds of one workspace owner, so nobody floods the build queue all replicas share
 func (m *Module) requestBuild(ctx context.Context, jobID, dockerfile string) (string, error) {
 	hash := playbook.HashDockerfile(dockerfile)
 	id := database.NewID()
 	reused := false
+	var unfinished []imagesdb.Image
 	err := m.deps.DB.InTx(ctx, func(tx *database.Tx) error {
 		q := imagesdb.New(tx)
 
-		// Concurrent requests of one job take turns, so each one counts the builds the others queued
-		err := q.LockJobBuilds(ctx, jobID)
+		// Concurrent requests of one owner take turns, so each one counts the builds the others queued
+		err := q.LockOwnerBuilds(ctx, jobID)
 		if err != nil {
 			return err
 		}
@@ -64,16 +66,25 @@ func (m *Module) requestBuild(ctx context.Context, jobID, dockerfile string) (st
 			return err
 		}
 
-		// Stale builds lost their task and hold no place in the queue, so they don't count
-		unfinished, err := q.CountUnfinishedBuilds(ctx, imagesdb.CountUnfinishedBuildsParams{JobID: jobID, Since: new(now - staleAfter.Milliseconds())})
+		// Builds that lost their task hold no place in the queue, so they don't count
+		// A queued build may just have a long queue ahead of it, so it counts for longer than one that started
+		unfinished, err = q.UnfinishedOwnerBuilds(ctx, imagesdb.UnfinishedOwnerBuildsParams{JobID: jobID, StartedSince: new(now - staleAfter.Milliseconds()), QueuedSince: now - (24 * time.Hour).Milliseconds()})
 		if err != nil {
 			return err
 		}
-		if unfinished >= maxUnfinishedBuilds {
-			return apperror.New(apperror.CodeRateLimited, http.StatusTooManyRequests, fmt.Sprintf("The job already has %d image builds in progress, try again once one of them finished", maxUnfinishedBuilds))
+		if len(unfinished) >= maxUnfinishedBuilds {
+			return apperror.New(apperror.CodeRateLimited, http.StatusTooManyRequests, fmt.Sprintf("The owner of this workspace already has %d image builds in progress, try again once one of them finished", maxUnfinishedBuilds))
 		}
 		return q.CreateImage(ctx, imagesdb.CreateImageParams{ID: id, JobID: jobID, DockerfileHash: hash, Dockerfile: dockerfile, CreatedAt: now})
 	})
+	if apperror.IsCode(err, apperror.CodeRateLimited) {
+		// A queued build that lost its task would otherwise take up the limit for a day, and nothing happens to one that still has it
+		for _, img := range unfinished {
+			if isStale(img, database.Now()) {
+				err = errors.Join(err, m.enqueue(ctx, img.ID))
+			}
+		}
+	}
 	if err != nil {
 		return "", err
 	}
@@ -89,26 +100,30 @@ func (m *Module) requestBuild(ctx context.Context, jobID, dockerfile string) (st
 // submit submits the build task of a new image row
 func (m *Module) submit(ctx context.Context, id string) error {
 	// A row without a build task would stay queued, so it is removed and the next caller queues a fresh build
-	_, err := m.pool.Submit(ctx, buildTask{ImageID: id}, taskpool.WithTaskKey(id), taskpool.WithRequiredCapability(builderCapability))
+	err := m.enqueue(ctx, id)
 	if err != nil {
 		delErr := m.queries.DeleteImage(context.WithoutCancel(ctx), id)
 		if delErr != nil {
 			slog.WarnContext(ctx, "Failed to remove an image whose build could not be queued", slog.String("image", id), slog.Any("error", delErr))
 		}
+		return err
+	}
+	return nil
+}
+
+// enqueue submits a build task under the image's ID as its key, so it is a no-op while an earlier task of the image is still pending or running
+func (m *Module) enqueue(ctx context.Context, id string) error {
+	_, err := m.pool.Submit(ctx, buildTask{ImageID: id}, taskpool.WithTaskKey(id), taskpool.WithRequiredCapability(builderCapability))
+	if err != nil {
 		return fmt.Errorf("failed to queue image build: %w", err)
 	}
 	return nil
 }
 
 // requeue submits the build task of an unfinished image again
-// The image ID is the task key, so this is a no-op while the original task is still pending or running
 func (m *Module) requeue(ctx context.Context, img imagesdb.Image) error {
 	slog.WarnContext(ctx, "Requeueing an image build that stopped making progress", slog.String("image", img.ID), slog.String("status", img.Status))
-	_, err := m.pool.Submit(ctx, buildTask{ImageID: img.ID}, taskpool.WithTaskKey(img.ID), taskpool.WithRequiredCapability(builderCapability))
-	if err != nil {
-		return fmt.Errorf("failed to requeue image build: %w", err)
-	}
-	return nil
+	return m.enqueue(ctx, img.ID)
 }
 
 // isStale reports whether a queued or building image went longer without progress than any build may take
