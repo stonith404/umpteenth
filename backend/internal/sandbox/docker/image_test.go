@@ -51,6 +51,13 @@ func TestIsLocalJobImage(t *testing.T) {
 	assert.False(t, isLocalJobImage("ghcr.io/umpteenth/job-1:abc"))
 }
 
+// Docker Hub's umpteenth/job-… repositories belong to whoever registered the name, and loading an image from there would move the tag a job's runs start from
+func TestBuildsNeverPullAJobImageFromDockerHub(t *testing.T) {
+	a := &Adapter{log: slog.New(slog.DiscardHandler), cli: triggerEngine(t, nil), cfg: Config{RegistryTransport: http.DefaultTransport}}
+	_, err := a.BuildImage(t.Context(), sandbox.BuildSpec{Dockerfile: "FROM scratch\nCOPY --from=umpteenth/job-1:abc /x /x\n", Tag: "test"})
+	require.ErrorContains(t, err, "cannot build on the job image")
+}
+
 // triggerEngine answers image inspections with the ONBUILD triggers of each image it holds
 func triggerEngine(t *testing.T, triggers map[string][]string) *client.Client {
 	t.Helper()

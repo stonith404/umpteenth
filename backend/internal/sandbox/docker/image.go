@@ -151,6 +151,11 @@ func (a *Adapter) BuildImage(ctx context.Context, spec sandbox.BuildSpec) (sandb
 
 // baseImage returns the image the classic builder takes for a FROM, pulling it for the FROM's platform when the engine lacks it, as the builder would
 func (a *Adapter) baseImage(ctx context.Context, base dockerfile.Base) (image.InspectResponse, error) {
+	// A pull would load whatever Docker Hub has under this name over the tag the job's runs start from
+	if isLocalJobImage(base.Ref) && !a.onRegistry(base.Ref) {
+		return image.InspectResponse{}, fmt.Errorf("a Dockerfile cannot build on the job image %s", base.Ref)
+	}
+
 	var opts []client.ImageInspectOption
 	if base.Platform != "" {
 		parts := strings.Split(base.Platform, "/")
@@ -178,9 +183,6 @@ func (a *Adapter) baseImage(ctx context.Context, base dockerfile.Base) (image.In
 	}
 	if !isNotFound(err) {
 		return inspect, fmt.Errorf("failed to inspect image %s: %w", base.Ref, err)
-	}
-	if isLocalJobImage(base.Ref) {
-		return inspect, fmt.Errorf("%w: job image %s is missing on this host", sandbox.ErrNotFound, base.Ref)
 	}
 	if err := a.pullPlatform(ctx, base.Ref, base.Platform); err != nil {
 		return inspect, err
