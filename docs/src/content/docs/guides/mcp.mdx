@@ -153,8 +153,11 @@ Once you've tested the server, the tools button on the attachment opens a checkl
 
 ## Size limits
 
+A server's arguments, environment and headers can take up to 64 KiB in total, and a job can have up to 50 servers.
+
 A tool result can take up to 4 MiB and hold up to 100,000 JSON values.
 A larger one fails the tool call and can end the connection, which leaves the server's tools unavailable for the rest of the run.
 
 The tool lists of all servers of a job can take up to 1 MiB together, including the tools you unticked, and a run gets up to 512 tools.
-Umpteenth leaves out the server that passes either limit, as well as single tools whose name is longer than 128 characters, and the run's timeline names the server.
+Umpteenth leaves out the server that passes either limit and names it on the run's timeline.
+It also leaves out single tools whose name is longer than 128 characters.

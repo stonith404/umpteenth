@@ -260,6 +260,9 @@ type serverBody struct {
 	Enabled     *bool             `json:"enabled,omitempty"`
 }
 
+// maxConfigBytes bounds the arguments, environment and headers of a server together, which every listing of servers loads
+const maxConfigBytes = 64 << 10
+
 func (m *Module) validate(ctx context.Context, b *serverBody) error {
 	switch b.Transport {
 	case mcp.TransportStdio:
@@ -273,6 +276,12 @@ func (m *Module) validate(ctx context.Context, b *serverBody) error {
 	}
 	if b.Args == nil {
 		b.Args = []string{}
+	}
+
+	// The encoded form is what gets stored, and it can take several times the bytes of the request
+	config, _ := json.Marshal([]any{b.Args, b.Env, b.Headers})
+	if len(config) > maxConfigBytes {
+		return apperror.New(apperror.CodeValidationFailed, http.StatusBadRequest, "The arguments, environment and headers may take up to 64 KiB in total")
 	}
 	return validateOAuth(b)
 }
@@ -546,7 +555,7 @@ func (m *Module) getJobServers(ctx context.Context, in *idInput) (*jobServersOut
 	if err := m.deps.Jobs.JobExists(ctx, wid, in.ID); err != nil {
 		return nil, err
 	}
-	rows, err := m.queries.ListJobServers(ctx, mcpserversdb.ListJobServersParams{WorkspaceID: wid, JobID: in.ID})
+	rows, err := m.queries.ListJobServerNames(ctx, mcpserversdb.ListJobServerNamesParams{WorkspaceID: wid, JobID: in.ID})
 	if err != nil {
 		return nil, err
 	}
@@ -562,8 +571,8 @@ func (m *Module) getJobServers(ctx context.Context, in *idInput) (*jobServersOut
 }
 
 type setJobServersInput struct {
-	ID   string `path:"id"`
-	Body []JobServer
+	ID   string      `path:"id"`
+	Body []JobServer `maxItems:"50"`
 }
 
 func (m *Module) setJobServers(ctx context.Context, in *setJobServersInput) (*jobServersOutput, error) {

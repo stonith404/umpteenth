@@ -136,6 +136,15 @@ func TestOversizedToolListsAreNotCached(t *testing.T) {
 	}
 }
 
+func TestOversizedServerSettingsAreRefused(t *testing.T) {
+	m, ctx, _ := newTestModule(t)
+	server := addServer(t, m, ctx, serverBody{Name: "local", Transport: "stdio", Command: "npx", Env: map[string]string{"A": strings.Repeat("x", maxConfigBytes/2)}})
+
+	// Every "<" is stored as six bytes, which count instead of the one in the request
+	_, err := m.update(ctx, &updateInput{ID: server.ID, Body: serverBody{Name: "local", Transport: "stdio", Command: "npx", Env: map[string]string{"A": strings.Repeat("<", maxConfigBytes/2)}}})
+	require.True(t, apperror.IsCode(err, apperror.CodeValidationFailed), err)
+}
+
 func TestStaleServerUpdateCannotRebindANewLogin(t *testing.T) {
 	m, ctx, wid := newTestModule(t)
 	server := addServer(t, m, ctx, serverBody{Name: "original", Transport: "http", URL: "http://127.0.0.1:1/mcp"})

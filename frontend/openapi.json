@@ -6306,6 +6306,7 @@
 								"items": {
 									"$ref": "#/components/schemas/JobServer"
 								},
+								"maxItems": 50,
 								"type": ["array", "null"]
 							}
 						}

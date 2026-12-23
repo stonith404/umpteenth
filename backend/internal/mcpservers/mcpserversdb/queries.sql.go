@@ -244,6 +244,45 @@ func (q *Queries) LeaseOAuthRefresh(ctx context.Context, arg LeaseOAuthRefreshPa
 	return result.RowsAffected()
 }
 
+const listJobServerNames = `-- name: ListJobServerNames :many
+SELECT s.id, s.name, jm.allowed_tools FROM job_mcp_servers jm JOIN mcp_servers s ON s.id = jm.mcp_server_id
+WHERE s.workspace_id = $1 AND jm.job_id = $2 ORDER BY s.name
+`
+
+type ListJobServerNamesParams struct {
+	WorkspaceID string
+	JobID       string
+}
+
+type ListJobServerNamesRow struct {
+	ID           string
+	Name         string
+	AllowedTools *string
+}
+
+func (q *Queries) ListJobServerNames(ctx context.Context, arg ListJobServerNamesParams) ([]ListJobServerNamesRow, error) {
+	rows, err := q.db.QueryContext(ctx, listJobServerNames, arg.WorkspaceID, arg.JobID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListJobServerNamesRow{}
+	for rows.Next() {
+		var i ListJobServerNamesRow
+		if err := rows.Scan(&i.ID, &i.Name, &i.AllowedTools); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listJobServers = `-- name: ListJobServers :many
 SELECT s.id, s.workspace_id, s.name, s.transport, s.command, s.args, s.env, s.url, s.headers, s.enabled, s.oauth_credentials, s.oauth_logged_in_at, jm.allowed_tools
 FROM job_mcp_servers jm JOIN mcp_servers s ON s.id = jm.mcp_server_id

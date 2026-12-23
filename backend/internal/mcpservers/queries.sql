@@ -70,6 +70,10 @@ ON CONFLICT (key) DO UPDATE SET value = excluded.value WHERE CAST(kv.value AS BI
 -- Only the lease that was taken is released, so a replica whose lease ran out can't release the one that took over
 DELETE FROM kv WHERE key = sqlc.arg(key) AND value = sqlc.arg(until);
 
+-- name: ListJobServerNames :many
+SELECT s.id, s.name, jm.allowed_tools FROM job_mcp_servers jm JOIN mcp_servers s ON s.id = jm.mcp_server_id
+WHERE s.workspace_id = sqlc.arg(workspace_id) AND jm.job_id = sqlc.arg(job_id) ORDER BY s.name;
+
 -- name: ListJobServers :many
 SELECT s.id, s.workspace_id, s.name, s.transport, s.command, s.args, s.env, s.url, s.headers, s.enabled, s.oauth_credentials, s.oauth_logged_in_at, jm.allowed_tools
 FROM job_mcp_servers jm JOIN mcp_servers s ON s.id = jm.mcp_server_id
