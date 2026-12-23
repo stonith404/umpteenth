@@ -5,6 +5,7 @@ package runs
 import (
 	"bytes"
 	"context"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -192,4 +193,43 @@ func TestRunsStopOnceTheirOwnerIsOutOfStorage(t *testing.T) {
 	testutil.Exec(t, db, "UPDATE runs SET finished_at = $1 WHERE id = $2", time.Now().AddDate(0, 0, -2).UnixMilli(), run)
 	require.NoError(t, m.prune(ctx))
 	require.NoError(t, m.CheckTrigger(ctx, second))
+}
+
+func TestWhatARunItselfHoldsCountsAsStorage(t *testing.T) {
+	m, db, _ := newSlotsFixture(t, 0)
+	ctx := t.Context()
+	m.deps.Storage = storage.NewDatabaseStorage(db)
+	m.deps.RetentionDays = func(context.Context, string) int { return 1 }
+	m.deps.MaxStoragePerOwner = 1 << 20
+	wid := testutil.SeedWorkspace(t, db)
+	job := testutil.SeedJob(t, db, wid, "skip")
+	stored := func(id string) int64 {
+		run, err := m.queries.GetRunUnscoped(ctx, id)
+		require.NoError(t, err)
+		return run.StoredBytes
+	}
+
+	// A skipped run never executes, so its input counts from the start
+	skipped, err := m.Create(ctx, NewRun{WorkspaceID: wid, JobID: job, Number: 1, Mode: "explore", Trigger: TriggerAPI, Status: runner.StatusSkipped, Input: []byte(`"ü"`), Instructions: "now"})
+	require.NoError(t, err)
+	assert.EqualValues(t, 7, stored(skipped))
+
+	// A finished run adds its events, outputs and summary, in bytes rather than characters
+	finished, err := m.Create(ctx, NewRun{WorkspaceID: wid, JobID: job, Number: 2, Mode: "explore", Trigger: TriggerAPI, Status: runner.StatusQueued, Input: []byte(`"ü"`)})
+	require.NoError(t, err)
+	testutil.Exec(t, db, "INSERT INTO run_events (run_id, seq, ts, type, payload) VALUES ($1, 1, 1, 'log', $2)", finished, `"üü"`)
+	ok, err := m.store.Finish(ctx, finished, runner.Final{Status: runner.StatusSucceeded, Summary: "ü", Outputs: []byte(`{"a":"` + strings.Repeat("ü", 1<<19) + `"}`)})
+	require.NoError(t, err)
+	require.True(t, ok)
+	m.RunFinished(ctx, runner.Run{ID: finished, WorkspaceID: wid}, runner.Final{})
+	assert.EqualValues(t, 4+6+2+1<<20+8, stored(finished))
+	assert.True(t, apperror.IsCode(m.CheckTrigger(ctx, wid), apperror.CodeConflict))
+
+	// Retention only takes the events, so the rest still counts until the run is deleted
+	testutil.Exec(t, db, "UPDATE runs SET finished_at = $1", time.Now().AddDate(0, 0, -2).UnixMilli())
+	require.NoError(t, m.prune(ctx))
+	assert.EqualValues(t, 4+2+1<<20+8, stored(finished))
+	assert.EqualValues(t, 7, stored(skipped))
+	require.NoError(t, m.Delete(ctx, wid, finished))
+	require.NoError(t, m.CheckTrigger(ctx, wid))
 }

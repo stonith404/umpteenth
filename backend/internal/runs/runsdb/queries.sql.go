@@ -49,16 +49,19 @@ func (q *Queries) ClaimRun(ctx context.Context, arg ClaimRunParams) (int64, erro
 }
 
 const clearPrunedStorage = `-- name: ClearPrunedStorage :exec
-UPDATE runs SET stored_bytes = 0 WHERE workspace_id = $1 AND finished_at < $2 AND stored_bytes > 0
+UPDATE runs SET stored_bytes = COALESCE(OCTET_LENGTH(input), 0) + COALESCE(OCTET_LENGTH(instructions), 0) + COALESCE(OCTET_LENGTH(outputs), 0) + COALESCE(OCTET_LENGTH(summary), 0)
+WHERE workspace_id = $1 AND finished_at < $2 AND finished_at >= $3 AND stored_bytes > 0
 `
 
 type ClearPrunedStorageParams struct {
 	WorkspaceID string
 	Before      *int64
+	After       *int64
 }
 
+// A pruned run keeps its row, whose values still count, and only the runs of this prune are written again
 func (q *Queries) ClearPrunedStorage(ctx context.Context, arg ClearPrunedStorageParams) error {
-	_, err := q.db.ExecContext(ctx, clearPrunedStorage, arg.WorkspaceID, arg.Before)
+	_, err := q.db.ExecContext(ctx, clearPrunedStorage, arg.WorkspaceID, arg.Before, arg.After)
 	return err
 }
 
@@ -106,8 +109,8 @@ func (q *Queries) CountOwnerSlots(ctx context.Context, workspaceID string) (int6
 }
 
 const createRun = `-- name: CreateRun :exec
-INSERT INTO runs (id, workspace_id, job_id, number, status, mode, trigger, triggered_by, input, instructions, playbook_version, model_id, queued_at, error, finished_at)
-VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15)
+INSERT INTO runs (id, workspace_id, job_id, number, status, mode, trigger, triggered_by, input, instructions, playbook_version, model_id, queued_at, error, finished_at, stored_bytes)
+VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16)
 `
 
 type CreateRunParams struct {
@@ -126,6 +129,7 @@ type CreateRunParams struct {
 	QueuedAt        int64
 	Error           *string
 	FinishedAt      *int64
+	StoredBytes     int64
 }
 
 func (q *Queries) CreateRun(ctx context.Context, arg CreateRunParams) error {
@@ -145,6 +149,7 @@ func (q *Queries) CreateRun(ctx context.Context, arg CreateRunParams) error {
 		arg.QueuedAt,
 		arg.Error,
 		arg.FinishedAt,
+		arg.StoredBytes,
 	)
 	return err
 }
@@ -747,7 +752,8 @@ func (q *Queries) LockOwnerSlots(ctx context.Context, workspaceID string) error 
 }
 
 const measureRunStorage = `-- name: MeasureRunStorage :exec
-UPDATE runs SET stored_bytes = CAST($1 AS BIGINT) + (SELECT COALESCE(SUM(LENGTH(e.payload)), 0) FROM run_events e WHERE e.run_id = runs.id)
+UPDATE runs SET stored_bytes = CAST($1 AS BIGINT) + (SELECT COALESCE(SUM(OCTET_LENGTH(e.payload)), 0) FROM run_events e WHERE e.run_id = runs.id)
+  + COALESCE(OCTET_LENGTH(input), 0) + COALESCE(OCTET_LENGTH(instructions), 0) + COALESCE(OCTET_LENGTH(outputs), 0) + COALESCE(OCTET_LENGTH(summary), 0)
 WHERE id = $2
 `
 

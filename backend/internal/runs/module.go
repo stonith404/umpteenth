@@ -229,10 +229,7 @@ func (m *Module) Create(ctx context.Context, n NewRun) (string, error) {
 	now := database.Now()
 	// A webhook or API body passes json.Valid even with invalid UTF-8 inside its strings, which Postgres refuses in a text column
 	// Invalid bytes can only sit inside JSON strings, so replacing them keeps the input valid JSON
-	var input *string
-	if len(n.Input) > 0 {
-		input = new(validText(string(n.Input)))
-	}
+	input, instructions := validText(string(n.Input)), validText(n.Instructions)
 	var finishedAt *int64
 	if runner.IsTerminal(n.Status) {
 		finishedAt = &now
@@ -246,13 +243,15 @@ func (m *Module) Create(ctx context.Context, n NewRun) (string, error) {
 		Mode:            n.Mode,
 		Trigger:         n.Trigger,
 		TriggeredBy:     n.TriggeredBy,
-		Input:           input,
-		Instructions:    nilIfEmpty(validText(n.Instructions)),
+		Input:           nilIfEmpty(input),
+		Instructions:    nilIfEmpty(instructions),
 		PlaybookVersion: n.PlaybookVersion,
 		ModelID:         n.ModelID,
 		QueuedAt:        now,
 		Error:           nilIfEmpty(n.Error),
 		FinishedAt:      finishedAt,
+		// The run counts towards its owner's storage right away, since one that waits or was skipped keeps its input too
+		StoredBytes: int64(len(input) + len(instructions)),
 	})
 	if err != nil {
 		return "", fmt.Errorf("failed to create run: %w", err)
@@ -580,7 +579,7 @@ func (m *Module) pruneWorkspace(ctx context.Context, wid string, cutoff time.Tim
 		}
 	}
 
-	err = m.queries.ClearPrunedStorage(ctx, runsdb.ClearPrunedStorageParams{WorkspaceID: wid, Before: &before})
+	err = m.queries.ClearPrunedStorage(ctx, runsdb.ClearPrunedStorageParams{WorkspaceID: wid, Before: &before, After: &after})
 	if err != nil {
 		slog.WarnContext(ctx, "Failed to free the storage of pruned runs", slog.String("workspace", wid), slog.Any("error", err))
 		return

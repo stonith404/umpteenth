@@ -1,6 +1,6 @@
 -- name: CreateRun :exec
-INSERT INTO runs (id, workspace_id, job_id, number, status, mode, trigger, triggered_by, input, instructions, playbook_version, model_id, queued_at, error, finished_at)
-VALUES (sqlc.arg(id), sqlc.arg(workspace_id), sqlc.arg(job_id), sqlc.arg(number), sqlc.arg(status), sqlc.arg(mode), sqlc.arg(trigger), sqlc.narg(triggered_by), sqlc.narg(input), sqlc.narg(instructions), sqlc.arg(playbook_version), sqlc.narg(model_id), sqlc.arg(queued_at), sqlc.narg(error), sqlc.narg(finished_at));
+INSERT INTO runs (id, workspace_id, job_id, number, status, mode, trigger, triggered_by, input, instructions, playbook_version, model_id, queued_at, error, finished_at, stored_bytes)
+VALUES (sqlc.arg(id), sqlc.arg(workspace_id), sqlc.arg(job_id), sqlc.arg(number), sqlc.arg(status), sqlc.arg(mode), sqlc.arg(trigger), sqlc.narg(triggered_by), sqlc.narg(input), sqlc.narg(instructions), sqlc.arg(playbook_version), sqlc.narg(model_id), sqlc.arg(queued_at), sqlc.narg(error), sqlc.narg(finished_at), sqlc.arg(stored_bytes));
 
 -- name: GetRun :one
 SELECT * FROM runs WHERE workspace_id = sqlc.arg(workspace_id) AND id = sqlc.arg(id);
@@ -122,11 +122,14 @@ WHERE r.status = 'queued'
 
 -- name: MeasureRunStorage :exec
 -- unscoped: the run ID comes from the runner that finished it
-UPDATE runs SET stored_bytes = CAST(sqlc.arg(file_bytes) AS BIGINT) + (SELECT COALESCE(SUM(LENGTH(e.payload)), 0) FROM run_events e WHERE e.run_id = runs.id)
+UPDATE runs SET stored_bytes = CAST(sqlc.arg(file_bytes) AS BIGINT) + (SELECT COALESCE(SUM(OCTET_LENGTH(e.payload)), 0) FROM run_events e WHERE e.run_id = runs.id)
+  + COALESCE(OCTET_LENGTH(input), 0) + COALESCE(OCTET_LENGTH(instructions), 0) + COALESCE(OCTET_LENGTH(outputs), 0) + COALESCE(OCTET_LENGTH(summary), 0)
 WHERE id = sqlc.arg(id);
 
 -- name: ClearPrunedStorage :exec
-UPDATE runs SET stored_bytes = 0 WHERE workspace_id = sqlc.arg(workspace_id) AND finished_at < sqlc.arg(before) AND stored_bytes > 0;
+-- A pruned run keeps its row, whose values still count, and only the runs of this prune are written again
+UPDATE runs SET stored_bytes = COALESCE(OCTET_LENGTH(input), 0) + COALESCE(OCTET_LENGTH(instructions), 0) + COALESCE(OCTET_LENGTH(outputs), 0) + COALESCE(OCTET_LENGTH(summary), 0)
+WHERE workspace_id = sqlc.arg(workspace_id) AND finished_at < sqlc.arg(before) AND finished_at >= sqlc.arg(after) AND stored_bytes > 0;
 
 -- name: SumOwnerStorage :one
 -- Adds up the runs and skills of all workspaces of the workspace's owner, like the slots do
