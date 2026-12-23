@@ -76,6 +76,7 @@ The webhook has no field for extra instructions, so anything a run needs goes in
 A successful call answers `{"runId": "…", "status": "queued"}`, with `"skipped"` as the status when the overlap policy skipped the run.
 A wrong or rotated token gets `401`, and a [paused](../jobs/#stopping-automatic-runs) job answers `409`.
 Umpteenth limits each job's webhook to a sustained 60 calls a minute and answers `429` beyond that, with the seconds to wait in the `Retry-After` header.
+A call is also refused, with `429` or `409`, while the workspace's owner has reached one of the [per-owner limits](../../deployment/configuration/#runs) on waiting runs and storage.
 
 **Rotate token** replaces the token, and the old one stops working at once, so update every caller right after you rotate.
 

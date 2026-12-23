@@ -586,6 +586,12 @@ func (m *Module) webhook(ctx context.Context, in *webhookInput) (*triggerOutput,
 		}
 	}
 
+	// Checked here like in Trigger, since the webhook token outlives the queue and storage of the workspace's owner and the accounts of its members
+	err = m.deps.Runs.CheckTrigger(ctx, job.WorkspaceID)
+	if err != nil {
+		return nil, err
+	}
+
 	var input json.RawMessage
 	if len(in.RawBody) > 0 {
 		if !json.Valid(in.RawBody) {

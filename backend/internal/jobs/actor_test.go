@@ -27,6 +27,7 @@ import (
 	"github.com/stonith404/umpteenth/backend/internal/runs"
 	"github.com/stonith404/umpteenth/backend/internal/settings"
 	"github.com/stonith404/umpteenth/backend/internal/testutil"
+	"github.com/stonith404/umpteenth/backend/internal/utils/crypto"
 )
 
 // fakeQueue inserts real run rows, because the actor reconciles against the runs table, and records submissions
@@ -582,10 +583,12 @@ func TestARefusedTriggerCreatesNoRunAndKeepsTheSchedule(t *testing.T) {
 	ctx := t.Context()
 	wid := testutil.SeedWorkspace(t, db)
 	jobID := testutil.SeedJob(t, db, wid, ConcurrencyParallel)
-	testutil.Exec(t, db, "UPDATE jobs SET cron = '0 9 * * *', timezone = 'UTC' WHERE id = $1", jobID)
+	testutil.Exec(t, db, "UPDATE jobs SET cron = '0 9 * * *', timezone = 'UTC', webhook_token_hash = $2 WHERE id = $1", jobID, crypto.HashToken("tok"))
 	queue.refuse = apperror.RateLimited(time.Second)
 
 	_, err := m.Trigger(ctx, wid, jobID, runs.TriggerRequest{Trigger: runs.TriggerAPI})
+	require.True(t, apperror.IsCode(err, apperror.CodeRateLimited))
+	_, err = m.webhook(ctx, &webhookInput{JobID: jobID, Authorization: "Bearer tok"})
 	require.True(t, apperror.IsCode(err, apperror.CodeRateLimited))
 	require.NoError(t, m.invoke(ctx, jobID, methodFireSchedule, nil, nil))
 
