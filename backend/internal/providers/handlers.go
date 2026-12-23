@@ -15,6 +15,7 @@ import (
 	"github.com/stonith404/umpteenth/backend/internal/httpserver"
 	"github.com/stonith404/umpteenth/backend/internal/listquery"
 	"github.com/stonith404/umpteenth/backend/internal/llm"
+	"github.com/stonith404/umpteenth/backend/internal/middleware"
 	"github.com/stonith404/umpteenth/backend/internal/principal"
 	"github.com/stonith404/umpteenth/backend/internal/providers/providersdb"
 )
@@ -89,6 +90,11 @@ type createProviderInput struct {
 	}
 }
 
+// allowCall takes one of the caller's calls to a provider, which can hold tens of megabytes of memory and stay open for a minute
+func (m *Module) allowCall(ctx context.Context) error {
+	return middleware.CheckRateLimit(ctx, m.deps.CallLimiter, "provider:"+principal.CallerID(ctx))
+}
+
 // createProvider stores the provider and lists its models right away, so it is ready to pick from
 func (m *Module) createProvider(ctx context.Context, in *createProviderInput) (*createProviderOutput, error) {
 	b := in.Body
@@ -105,6 +111,11 @@ func (m *Module) createProvider(ctx context.Context, in *createProviderInput) (*
 		if err := m.checkBaseURL(ctx, b.BaseURL); err != nil {
 			return nil, err
 		}
+	}
+
+	err := m.allowCall(ctx)
+	if err != nil {
+		return nil, err
 	}
 
 	wid := principal.WorkspaceID(ctx)
@@ -173,6 +184,16 @@ func (m *Module) updateProvider(ctx context.Context, in *updateProviderInput) (*
 		}
 		api = in.Body.API
 	}
+
+	// A new address or key can change which models the server lists, so they are listed again after the update
+	resync := deref(baseURL) != deref(current.BaseUrl) || in.Body.APIKey != nil
+	if resync {
+		err = m.allowCall(ctx)
+		if err != nil {
+			return nil, err
+		}
+	}
+
 	// Encrypt before changing the row, so a failed encryption cannot leave a new URL paired with the old key
 	var enc []byte
 	var keyID *string
@@ -189,8 +210,7 @@ func (m *Module) updateProvider(ctx context.Context, in *updateProviderInput) (*
 		return nil, fmt.Errorf("failed to update provider: %w", err)
 	}
 
-	// A new address or key can change which models the server lists
-	if deref(baseURL) != deref(current.BaseUrl) || in.Body.APIKey != nil {
+	if resync {
 		_, err = m.service.SyncProvider(ctx, wid, in.ID)
 		if err != nil {
 			return nil, err
@@ -264,6 +284,10 @@ func (m *Module) testProvider(ctx context.Context, in *testProviderInput) (*test
 		return nil, apperror.InvalidField("modelId", "invalid", "does not belong to this provider")
 	}
 
+	err = m.allowCall(ctx)
+	if err != nil {
+		return nil, err
+	}
 	callCtx, cancel := context.WithTimeout(ctx, 60*time.Second)
 	defer cancel()
 	out := &testProviderOutput{}
@@ -295,6 +319,10 @@ func (m *Module) syncProvider(ctx context.Context, in *idInput) (*syncProviderOu
 		return nil, apperror.NotFound("Provider")
 	} else if err != nil {
 		return nil, fmt.Errorf("failed to load provider: %w", err)
+	}
+	err = m.allowCall(ctx)
+	if err != nil {
+		return nil, err
 	}
 	result, err := m.service.SyncProvider(ctx, wid, in.ID)
 	if err != nil {

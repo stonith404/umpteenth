@@ -4,14 +4,19 @@ package providers
 
 import (
 	"context"
+	"net/http"
+	"net/http/httptest"
 	"strings"
+	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	"github.com/stonith404/umpteenth/backend/internal/apperror"
 	"github.com/stonith404/umpteenth/backend/internal/database"
+	"github.com/stonith404/umpteenth/backend/internal/llm"
 	"github.com/stonith404/umpteenth/backend/internal/principal"
 	"github.com/stonith404/umpteenth/backend/internal/providers/providersdb"
 	"github.com/stonith404/umpteenth/backend/internal/testutil"
@@ -112,4 +117,52 @@ func TestProviderKeyStaysBoundToItsURL(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, oldURL, *row.BaseUrl)
 	require.Equal(t, []byte("replacement-secret"), row.ApiKeyEnc)
+}
+
+// denyAll is a limiter the caller has used up
+type denyAll struct{}
+
+func (denyAll) Allow(context.Context, string) (bool, time.Duration, error) {
+	return false, time.Minute, nil
+}
+
+func TestCallsToProvidersAreRateLimited(t *testing.T) {
+	s, db, wid := newTestService(t)
+	m := &Module{service: s, deps: Dependencies{DB: db, Egress: allowAllEgress{}, CallLimiter: denyAll{}}}
+	ctx := principal.WithPrincipal(t.Context(), principal.Principal{WorkspaceID: wid, UserID: "admin", Role: principal.RoleAdmin})
+	var calls atomic.Int64
+	srv := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { calls.Add(1) }))
+	t.Cleanup(srv.Close)
+	pid, err := s.CreateProvider(ctx, wid, "Server", llm.KindOpenAI, srv.URL+"/v1", "", "", nil)
+	require.NoError(t, err)
+	modelID, err := s.CreateModel(ctx, wid, pid, "m", "", llm.Price{}, llm.Caps{})
+	require.NoError(t, err)
+
+	// Every request that would call the server is refused before it changes anything
+	create := &createProviderInput{}
+	create.Body.Name, create.Body.Kind, create.Body.BaseURL = "Second", llm.KindOpenAI, srv.URL+"/v1"
+	_, err = m.createProvider(ctx, create)
+	assert.True(t, apperror.IsCode(err, apperror.CodeRateLimited), err)
+	_, err = m.syncProvider(ctx, &idInput{ID: pid})
+	assert.True(t, apperror.IsCode(err, apperror.CodeRateLimited), err)
+	test := &testProviderInput{ID: pid}
+	test.Body.ModelID = modelID
+	_, err = m.testProvider(ctx, test)
+	assert.True(t, apperror.IsCode(err, apperror.CodeRateLimited), err)
+	update := &updateProviderInput{ID: pid}
+	update.Body.APIKey = new("key")
+	_, err = m.updateProvider(ctx, update)
+	assert.True(t, apperror.IsCode(err, apperror.CodeRateLimited), err)
+	assert.Zero(t, calls.Load())
+	rows, err := s.queries.ListAllProviders(ctx)
+	require.NoError(t, err)
+	require.Len(t, rows, 1)
+	provider, err := s.queries.GetProvider(ctx, providersdb.GetProviderParams{WorkspaceID: wid, ID: pid})
+	require.NoError(t, err)
+	assert.Nil(t, provider.ApiKeyEnc)
+
+	// A new name calls nothing
+	update.Body.APIKey, update.Body.Name = nil, new("Renamed")
+	_, err = m.updateProvider(ctx, update)
+	require.NoError(t, err)
 }

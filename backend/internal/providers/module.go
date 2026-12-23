@@ -14,6 +14,7 @@ import (
 
 	"github.com/stonith404/umpteenth/backend/internal/database"
 	"github.com/stonith404/umpteenth/backend/internal/httpserver"
+	"github.com/stonith404/umpteenth/backend/internal/middleware"
 	"github.com/stonith404/umpteenth/backend/internal/principal"
 	"github.com/stonith404/umpteenth/backend/internal/utils/crypto"
 )
@@ -28,6 +29,8 @@ type Dependencies struct {
 	EncryptionKey []byte
 	Factories     map[string]Factory
 	Egress        EgressGuard
+	// CallLimiter limits how often a person makes the server call a provider outside of runs
+	CallLimiter middleware.RateLimiter
 	// Actors runs the catalog refresh as a cron job, once across the cluster
 	Actors francishost.Host
 	// RefreshInterval is how often the models.dev catalog is fetched and every provider synced; zero turns the refresh off

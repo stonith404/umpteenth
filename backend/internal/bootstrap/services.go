@@ -115,6 +115,12 @@ func initServices(ctx context.Context, cfg *config.Config, db *database.DB, acto
 		return nil, err
 	}
 
+	// Adding, syncing and testing providers calls servers the person chose, and setting up several in a row stays well within this
+	providerLimiter, err := newRateLimiter(actors, "provider", 20, 10)
+	if err != nil {
+		return nil, err
+	}
+
 	// With workspaces turned off everyone shares the default workspace, and with them on only a fresh instance gets it, for its first user to own
 	svc.workspaces = workspaces.New(workspaces.Dependencies{DB: db, Enabled: cfg.Workspaces.Enabled, AppURL: cfg.App.URL})
 	err = svc.workspaces.EnsureDefault(ctx, cfg.Workspaces.Enabled)
@@ -174,6 +180,7 @@ func initServices(ctx context.Context, cfg *config.Config, db *database.DB, acto
 		EncryptionKey:       encryptionKey,
 		Factories:           guardedFactories(providerFactories, guard),
 		Egress:              guard,
+		CallLimiter:         providerLimiter,
 		Actors:              actors,
 		RefreshInterval:     cfg.Models.CatalogRefreshInterval,
 		MaintenanceDisabled: cfg.App.Env.IsTest(),
