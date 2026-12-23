@@ -196,7 +196,7 @@ async function listRuns(request: APIRequestContext, params: Record<string, strin
 
 // Every event of the run in the order they happened, including the failed attempts of a repeated model call
 async function getEvents(request: APIRequestContext, runId: string) {
-	const response = await request.get(`/api/runs/${runId}/events`, { params: { limit: 500 } });
+	const response = await request.get(`/api/runs/${runId}/events`, { params: { limit: 200 } });
 	expect(response.ok()).toBeTruthy();
 	return (await response.json()) as RunEvent[];
 }
