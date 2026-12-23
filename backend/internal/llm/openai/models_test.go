@@ -3,7 +3,6 @@
 package openai
 
 import (
-	"bytes"
 	"compress/gzip"
 	"context"
 	"fmt"
@@ -106,23 +105,29 @@ func TestListModelsReportsServerErrors(t *testing.T) {
 	assert.Equal(t, http.StatusUnauthorized, apiErr.StatusCode)
 }
 
-func TestListModelsStopsAtTheResponseLimit(t *testing.T) {
-	// A gzip bomb of a few hundred KB on the wire inflates past the 64 MiB limit of a response
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		w.Header().Set("Content-Type", "application/json")
-		w.Header().Set("Content-Encoding", "gzip")
-		zw := gzip.NewWriter(w)
-		_, _ = zw.Write([]byte(`{"object": "list", "data": [{"id": "`))
-		_, _ = zw.Write(bytes.Repeat([]byte("x"), 65<<20))
-		_, _ = zw.Write([]byte(`"}]}`))
-		_ = zw.Close()
-	}))
-	t.Cleanup(srv.Close)
-	p, err := New(llm.Config{BaseURL: srv.URL + "/v1"})
-	require.NoError(t, err)
+func TestListModelsStopsAtTheListLimits(t *testing.T) {
+	// Gzip shrinks both lists to a few KB on the wire
+	tests := map[string][]byte{
+		"a huge entry":     []byte(`{"data": [{"id": "` + strings.Repeat("x", 17<<20) + `"}]}`),
+		"many tiny values": []byte(`{"data": [` + strings.Repeat("0,", 1<<20) + `0]}`),
+	}
+	for name, body := range tests {
+		t.Run(name, func(t *testing.T) {
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				w.Header().Set("Content-Type", "application/json")
+				w.Header().Set("Content-Encoding", "gzip")
+				zw := gzip.NewWriter(w)
+				_, _ = zw.Write(body)
+				_ = zw.Close()
+			}))
+			t.Cleanup(srv.Close)
+			p, err := New(llm.Config{BaseURL: srv.URL + "/v1"})
+			require.NoError(t, err)
 
-	_, err = p.ListModels(context.Background())
-	require.ErrorIs(t, err, egress.ErrResponseTooLarge)
+			_, err = p.ListModels(context.Background())
+			require.ErrorIs(t, err, egress.ErrResponseTooLarge)
+		})
+	}
 }
 
 func TestListModelsRefusesAListLongerThanAProviderHolds(t *testing.T) {

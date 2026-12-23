@@ -248,6 +248,13 @@ const (
 // The largest honest event repeats the finished answer and the tool definitions of the request, which stays well below that
 const maxEventValues = 50_000
 
+// maxListBytes and maxListValues bound a server's model list, which is read and decoded whole
+// The largest routers list hundreds of models in about a megabyte with 50,000 values
+const (
+	maxListBytes  = 16 << 20
+	maxListValues = 500_000
+)
+
 // MaxAnswerBytes bounds the text, reasoning and tool arguments of one answer, several times what the largest output limit of any current model allows
 // Adapters stop reading a stream that passes it, since small events well within the response limit would otherwise pile up and get copied several times
 const MaxAnswerBytes = 4 << 20
@@ -320,12 +327,15 @@ func (t cutOffTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 	}
 
 	// Every POST asks for an event stream, and the answer is read as one even if a redirect turned the request into a GET
+	// The only other request is the GET for the model list
 	first := req
 	for first.Response != nil {
 		first = first.Response.Request
 	}
 	if first.Method == http.MethodPost {
 		resp.Body = egress.LimitValues(resp.Body, maxEventValues, true)
+	} else {
+		resp.Body = egress.LimitValues(egress.LimitBody(resp.Body, maxListBytes), maxListValues, false)
 	}
 	resp.Body = cutOffBody{ReadCloser: resp.Body}
 	return resp, nil
