@@ -59,7 +59,7 @@ func initRouter(cfg *config.Config, db *database.DB, svc *services) (huma.API, h
 		mux.Handle("/", spa)
 	}
 
-	handler := httpserver.RequestIDMiddleware(logRequests(securityHeaders(mux)))
+	handler := limitBodyRead(httpserver.RequestIDMiddleware(logRequests(securityHeaders(mux))), 30*time.Second)
 
 	// The MCP endpoint comes last, since its tools are built from the finished spec and served through the full handler like any REST request
 	err = svc.mcpAPI.RegisterRoutes(mux, api, handler)
@@ -68,6 +68,19 @@ func initRouter(cfg *config.Config, db *database.DB, svc *services) (huma.API, h
 	}
 
 	return api, handler, nil
+}
+
+// limitBodyRead gives a request's body the timeout to arrive
+// The server reads the body a handler left unread before it finishes the response, so without a deadline anyone could announce a body, never send it and keep the connection open for good
+// API operations that take a body set their own deadline, and the server lifts it once the body is read, so long responses aren't cut off
+func limitBodyRead(next http.Handler, timeout time.Duration) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		// The requests the MCP endpoint makes to the API itself have no connection to set a deadline on
+		if r.ContentLength != 0 {
+			_ = http.NewResponseController(w).SetReadDeadline(time.Now().Add(timeout))
+		}
+		next.ServeHTTP(w, r)
+	})
 }
 
 func securityHeaders(next http.Handler) http.Handler {
