@@ -26,8 +26,6 @@ const (
 	streamGrace = 2 * time.Second
 	// exitCodeWait bounds how long the engine may take to record an exit code after the stream ended, and each inspection that explains a failure
 	exitCodeWait = 5 * time.Second
-	// killTimeout bounds the kill exec, whose shim gives up after its own 1.5s grace period
-	killTimeout = 10 * time.Second
 	// maxStderrBuffer caps unread stderr of an attached process, so it never blocks stdout
 	maxStderrBuffer = 1 << 20
 	// exitSIGKILL is how the shim and the engine report a process killed by SIGKILL
@@ -37,6 +35,9 @@ const (
 	// stopGrace bounds how long a command that may have died with its sandbox waits for the engine to record the stop
 	stopGrace = 500 * time.Millisecond
 )
+
+// killTimeout bounds the kill exec, whose shim gives up after its own 1.5s grace period; tests shorten it
+var killTimeout = 10 * time.Second
 
 // containerSandbox is one sandbox container
 type containerSandbox struct {
@@ -49,7 +50,7 @@ type containerSandbox struct {
 // execHandle is a running exec and what is needed to kill it
 type execHandle struct {
 	id      string
-	user    string
+	user    sandbox.User
 	pidfile string
 	resp    types.HijackedResponse
 }
@@ -154,19 +155,18 @@ func (s *containerSandbox) startExec(ctx context.Context, req sandbox.ExecReques
 	if user == "" {
 		user = s.agentUser
 	}
-	uid := strconv.Itoa(user.UID())
 	workDir := req.WorkDir
 	if workDir == "" {
 		workDir = sandbox.WorkspaceDir
 	}
 
 	h := &execHandle{
-		user:    uid + ":" + uid,
+		user:    user,
 		pidfile: path.Join(runDir, randomID(12)+".pid"),
 	}
 	cmd := append([]string{sandbox.UmpBinary, "exec", "--pidfile", h.pidfile, "--"}, req.Cmd...)
 	created, err := s.a.cli.ContainerExecCreate(ctx, s.id, container.ExecOptions{
-		User:         h.user,
+		User:         execUser(user),
 		WorkingDir:   workDir,
 		Env:          envList(req.Env),
 		Cmd:          cmd,
@@ -191,12 +191,17 @@ func (s *containerSandbox) startExec(ctx context.Context, req sandbox.ExecReques
 	return h, nil
 }
 
-// run execs a command as the agent and returns its exit code
+// execUser is the uid:gid pair the engine runs a user's commands as
+func execUser(user sandbox.User) string {
+	uid := strconv.Itoa(user.UID())
+	return uid + ":" + uid
+}
+
+// run execs a command and returns its exit code
 // It goes without the shim, which cuts off output the caller is slow to read, so the end of ctx only ends the stream and not the command
-func (s *containerSandbox) run(ctx context.Context, cmd []string, stdout, stderr io.Writer) (int, error) {
-	uid := strconv.Itoa(s.agentUser.UID())
+func (s *containerSandbox) run(ctx context.Context, user sandbox.User, cmd []string, stdout, stderr io.Writer) (int, error) {
 	created, err := s.a.cli.ContainerExecCreate(ctx, s.id, container.ExecOptions{
-		User:         uid + ":" + uid,
+		User:         execUser(user),
 		WorkingDir:   "/",
 		Cmd:          cmd,
 		AttachStdout: true,
@@ -224,33 +229,14 @@ func (s *containerSandbox) run(ctx context.Context, cmd []string, stdout, stderr
 }
 
 // killExec terminates an exec's process group with `ump exec --kill`, run as the same user so it can signal it
-// It returns once the kill mode finished, which is within its 1.5s grace period
+// It returns once the kill mode finished, which is within its 1.5s grace period unless the sandbox tampers with it, since it runs as a user of the sandbox
 func (s *containerSandbox) killExec(h *execHandle) {
 	ctx, cancel := context.WithTimeout(context.Background(), killTimeout)
 	defer cancel()
-
-	created, err := s.a.cli.ContainerExecCreate(ctx, s.id, container.ExecOptions{
-		User:         h.user,
-		WorkingDir:   "/",
-		Cmd:          []string{sandbox.UmpBinary, "exec", "--kill", h.pidfile},
-		AttachStdout: true,
-		AttachStderr: true,
-	})
-	if err != nil {
-		s.a.log.WarnContext(ctx, "Failed to create the kill exec", "sandbox", s.id, "error", err)
-		return
-	}
-	resp, err := s.a.cli.ContainerExecAttach(ctx, created.ID, container.ExecAttachOptions{})
-	if err != nil {
-		s.a.log.WarnContext(ctx, "Failed to start the kill exec", "sandbox", s.id, "error", err)
-		return
-	}
-	defer resp.Close()
-
-	var out bytes.Buffer
-	_, _ = stdcopy.StdCopy(&out, &out, resp.Reader)
-	if out.Len() > 0 {
-		s.a.log.WarnContext(ctx, "The kill exec reported a problem", "sandbox", s.id, "output", strings.TrimSpace(out.String()))
+	out := &sandbox.CappedBuffer{Max: sandbox.MaxUmpStderr}
+	code, err := s.run(ctx, h.user, []string{sandbox.UmpBinary, "exec", "--kill", h.pidfile}, io.Discard, out)
+	if err != nil || code != 0 {
+		s.a.log.WarnContext(ctx, "The kill exec reported a problem", "sandbox", s.id, "code", code, "output", strings.TrimSpace(out.String()), "error", err)
 	}
 }
 

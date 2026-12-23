@@ -3,6 +3,7 @@
 package docker
 
 import (
+	"bytes"
 	"encoding/json"
 	"io"
 	"log/slog"
@@ -26,20 +27,25 @@ import (
 // fakeEngine answers the engine calls of an attached exec and its kill exec
 // The attached exec streams a fixed output right away and ends its stream once the kill exec ran, like a killed process tree
 type fakeEngine struct {
-	output   []string
-	killed   chan struct{}
-	killOnce sync.Once
+	output []string
+	// floodKill keeps the kill exec's stream open and full, like a sandbox that took it over
+	floodKill bool
+	killed    chan struct{}
+	killOnce  sync.Once
 	// mu guards conns, the hijacked streams that are closed when the test ends so no handler outlives it
 	mu    sync.Mutex
 	conns []io.Closer
 }
 
-func newFakeEngine(t *testing.T, output ...string) *client.Client {
+func newFakeEngine(t *testing.T, e *fakeEngine) *client.Client {
 	t.Helper()
-	e := &fakeEngine{output: output, killed: make(chan struct{})}
+	e.killed = make(chan struct{})
 	mux := http.NewServeMux()
 	mux.HandleFunc("POST /{version}/containers/{id}/exec", e.createExec)
 	mux.HandleFunc("POST /{version}/exec/{id}/start", e.startExec)
+	mux.HandleFunc("GET /{version}/exec/{id}/json", func(w http.ResponseWriter, _ *http.Request) {
+		_ = json.NewEncoder(w).Encode(container.ExecInspect{})
+	})
 	srv := httptest.NewServer(mux)
 	t.Cleanup(func() {
 		e.mu.Lock()
@@ -80,6 +86,12 @@ func (e *fakeEngine) startExec(w http.ResponseWriter, r *http.Request) {
 	// The kill exec ends the attached process tree and then its own stream
 	if r.PathValue("id") == "kill" {
 		e.killOnce.Do(func() { close(e.killed) })
+		stderr := stdcopy.NewStdWriter(conn, stdcopy.Stderr)
+		for e.floodKill {
+			if _, err := stderr.Write(make([]byte, 32<<10)); err != nil {
+				return
+			}
+		}
 		return
 	}
 
@@ -93,7 +105,7 @@ func (e *fakeEngine) startExec(w http.ResponseWriter, r *http.Request) {
 
 // A caller that stops reading stdout, like an MCP client whose reader gave up on a malformed line, must still be able to kill the process
 func TestKillReturnsWhenStdoutIsNotDrained(t *testing.T) {
-	a := &Adapter{cfg: Config{Runtime: defaultRuntime}, cli: newFakeEngine(t, "first\n", "second\n", "third\n"), log: slog.New(slog.DiscardHandler)}
+	a := &Adapter{cfg: Config{Runtime: defaultRuntime}, cli: newFakeEngine(t, &fakeEngine{output: []string{"first\n", "second\n", "third\n"}}), log: slog.New(slog.DiscardHandler)}
 	s := &containerSandbox{a: a, id: "sandbox", agentUser: sandbox.UserAgent}
 	proc, err := s.Attach(t.Context(), sandbox.ExecRequest{Cmd: []string{"server"}, User: sandbox.UserMCP})
 	require.NoError(t, err)
@@ -119,4 +131,27 @@ func TestKillReturnsWhenStdoutIsNotDrained(t *testing.T) {
 	// The unread output is gone instead of blocking a later reader
 	_, err = io.ReadAll(proc.Stdout())
 	assert.ErrorIs(t, err, io.ErrClosedPipe)
+}
+
+// The kill exec runs as a user of the sandbox, which can take over its output
+func TestKillEndsWhenItsOutputDoesNot(t *testing.T) {
+	old := killTimeout
+	t.Cleanup(func() { killTimeout = old })
+	killTimeout = 200 * time.Millisecond
+
+	var logs bytes.Buffer
+	a := &Adapter{cfg: Config{Runtime: defaultRuntime}, cli: newFakeEngine(t, &fakeEngine{floodKill: true}), log: slog.New(slog.NewTextHandler(&logs, nil))}
+	s := &containerSandbox{a: a, id: "sandbox"}
+	done := make(chan struct{})
+	go func() {
+		s.killExec(&execHandle{id: "process", user: sandbox.UserAgent, pidfile: "/run/ump/x.pid"})
+		close(done)
+	}()
+	select {
+	case <-done:
+	case <-time.After(5 * time.Second):
+		t.Fatal("the kill never returned")
+	}
+	assert.Contains(t, logs.String(), "The kill exec reported a problem")
+	assert.Less(t, logs.Len(), 5*sandbox.MaxUmpStderr)
 }

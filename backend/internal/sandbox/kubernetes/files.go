@@ -87,7 +87,7 @@ func (s *podSandbox) ReadFile(ctx context.Context, p string, max int64) ([]byte,
 	if err := sandbox.FilesError(p, code, stderr); err != nil {
 		return nil, err
 	}
-	if int64(out.Len()) > max {
+	if int64(len(out.Bytes())) > max {
 		return nil, fmt.Errorf("%w: %s is larger than %d bytes", sandbox.ErrOutputTooLarge, p, max)
 	}
 	return out.Bytes(), nil

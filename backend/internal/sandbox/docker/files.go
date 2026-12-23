@@ -148,7 +148,9 @@ func (s *containerSandbox) readFile(ctx context.Context, p string, max int64) ([
 // Reading fails with ErrOutputTooLarge once the archive grows beyond max bytes
 // The engine's own archive reads as root and follows a mount point the agent moved below the directory, which would hand out files of a host folder that only root may read
 func (s *containerSandbox) Archive(ctx context.Context, dir string, max int64) (io.ReadCloser, error) {
-	return sandbox.ArchiveDir(ctx, []string{sandbox.UmpBinary, "files", "archive"}, dir, max, s.run)
+	return sandbox.ArchiveDir(ctx, []string{sandbox.UmpBinary, "files", "archive"}, dir, max, func(ctx context.Context, cmd []string, stdout, stderr io.Writer) (int, error) {
+		return s.run(ctx, s.agentUser, cmd, stdout, stderr)
+	})
 }
 
 // open fetches a path from the engine, following symlinks the way a process in the sandbox would

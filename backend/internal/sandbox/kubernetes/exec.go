@@ -189,8 +189,8 @@ func (s *podSandbox) run(ctx context.Context, cmd []string, stdin io.Reader, std
 func (s *podSandbox) killExec(h *execHandle) {
 	ctx, cancel := context.WithTimeout(context.Background(), killTimeout)
 	defer cancel()
-	var out bytes.Buffer
-	code, err := s.run(ctx, []string{bootstrapUmp, "exec", "--kill", h.pidfile}, nil, &out, &out)
+	out := &sandbox.CappedBuffer{Max: sandbox.MaxUmpStderr}
+	code, err := s.run(ctx, []string{bootstrapUmp, "exec", "--kill", h.pidfile}, nil, nil, out)
 	if err != nil || code != 0 {
 		s.a.log.WarnContext(ctx, "The kill exec reported a problem", "sandbox", s.name, "code", code, "output", strings.TrimSpace(out.String()), "error", err)
 	}

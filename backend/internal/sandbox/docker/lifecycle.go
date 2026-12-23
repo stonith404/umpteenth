@@ -191,9 +191,9 @@ func (a *Adapter) startContainer(ctx context.Context, spec sandbox.Spec, runNet 
 
 	// Refuse an image that gives ump's directory to the agent before any code of the job runs, unless the agent is root anyway
 	if spec.AgentUser != sandbox.UserRoot {
-		sb := &containerSandbox{a: a, id: created.ID, agentUser: spec.AgentUser}
+		sb := &containerSandbox{a: a, id: created.ID}
 		stderr := &sandbox.CappedBuffer{Max: sandbox.MaxUmpStderr}
-		code, err := sb.run(ctx, []string{sandbox.UmpBinary, "check-self"}, io.Discard, stderr)
+		code, err := sb.run(ctx, spec.AgentUser, []string{sandbox.UmpBinary, "check-self"}, io.Discard, stderr)
 		if err != nil {
 			return "", err
 		}

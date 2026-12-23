@@ -89,17 +89,21 @@ func FilesError(p string, code int, stderr *CappedBuffer) error {
 }
 
 // CappedBuffer keeps at most Max bytes and silently drops the rest, which callers detect by the length
+// The buffer isn't embedded, since io.Copy would write past Max through its ReadFrom
 type CappedBuffer struct {
-	bytes.Buffer
 	Max int
+	buf bytes.Buffer
 }
 
 func (b *CappedBuffer) Write(p []byte) (int, error) {
-	if room := b.Max - b.Len(); room > 0 {
-		b.Buffer.Write(p[:min(len(p), room)])
+	if room := b.Max - b.buf.Len(); room > 0 {
+		b.buf.Write(p[:min(len(p), room)])
 	}
 	return len(p), nil
 }
+
+func (b *CappedBuffer) Bytes() []byte  { return b.buf.Bytes() }
+func (b *CappedBuffer) String() string { return b.buf.String() }
 
 // Message is what a failed ump files command reported, or its exit code when it said nothing
 func (b *CappedBuffer) Message(code int) string {
