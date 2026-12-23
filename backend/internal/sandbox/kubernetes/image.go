@@ -46,40 +46,47 @@ func (b *Builder) BuildImage(ctx context.Context, spec sandbox.BuildSpec) (sandb
 		return sandbox.Image{}, errors.New("an image build needs a tag and a Dockerfile")
 	}
 
-	// Inherited triggers execute outside the submitted Dockerfile, so vet each base image before delegating its execution
-	bases, err := dockerfile.BaseImages(spec.Dockerfile)
-	if err != nil {
-		return sandbox.Image{}, err
-	}
-	for _, base := range bases {
+	// BuildKit resolves sources by its own rules and with the registry credentials, so it only gets digests of manifests that were vetted here, where no image but the job's own is fetched with credentials
+	// Inherited triggers execute outside the submitted Dockerfile, so they are vetted along with each image
+	prepared, err := dockerfile.RewriteSources(spec.Dockerfile, func(base dockerfile.Base) (string, error) {
 		ref, err := b.parseRef(base.Ref)
 		if err != nil {
-			return sandbox.Image{}, err
+			return "", err
 		}
-		opts := b.remoteOptions(ctx, ref)
 		platform := v1.Platform{OS: "linux", Architecture: b.arch}
 		if base.Platform != "" {
 			parts := strings.Split(base.Platform, "/")
 			if len(parts) < 2 || len(parts) > 3 {
-				return sandbox.Image{}, fmt.Errorf("invalid image platform %q", base.Platform)
+				return "", fmt.Errorf("invalid image platform %q", base.Platform)
 			}
 			platform.OS, platform.Architecture = parts[0], parts[1]
 			if len(parts) == 3 {
 				platform.Variant = parts[2]
 			}
 		}
-		img, err := remote.Image(ref, append(opts, remote.WithPlatform(platform))...)
+		img, err := remote.Image(ref, append(b.remoteOptions(ctx, ref), remote.WithPlatform(platform))...)
 		if err != nil {
-			return sandbox.Image{}, err
+			return "", fmt.Errorf("failed to fetch image %s: %w", base.Ref, err)
 		}
 		config, err := img.ConfigFile()
 		if err != nil {
-			return sandbox.Image{}, err
+			return "", fmt.Errorf("failed to fetch image %s: %w", base.Ref, err)
 		}
 		if err := dockerfile.CheckTriggers(config.Config.OnBuild); err != nil {
-			return sandbox.Image{}, err
+			return "", err
 		}
+
+		// The digest of an index would leave the choice of the platform's manifest to BuildKit, which may pick another one than the vetted
+		digest, err := img.Digest()
+		if err != nil {
+			return "", err
+		}
+		return ref.Context().Digest(digest.String()).Name(), nil
+	})
+	if err != nil {
+		return sandbox.Image{}, err
 	}
+	spec.Dockerfile = prepared
 
 	// Nodes can only run what they can pull, so every image goes to the registry whether or not the caller asked to push
 	ref, err := b.parseRef(spec.Tag)
@@ -160,7 +167,7 @@ func (b *Builder) cleanupContext(ctx context.Context) (context.Context, context.
 
 // buildPod runs a build on the build context and pushes the result
 // With a BuildKit daemon configured, the pod is only its client and the daemon keeps its cache across builds, while otherwise the pod runs a rootless BuildKit of its own that starts from an empty cache
-// Build steps reach the internet through the egress proxy like an internet sandbox, while BuildKit itself pulls and pushes directly, which the build NetworkPolicy allows
+// Build steps are pointed at the egress proxy, but share the network of BuildKit, which pulls and pushes directly, so the build NetworkPolicy lets them reach public addresses past the proxy too
 func (b *Builder) buildPod(podName string, ref name.Reference, spec sandbox.BuildSpec) *corev1.Pod {
 	output := "type=image,name=" + ref.String() + ",push=true"
 	if b.cfg.InsecureRegistry {

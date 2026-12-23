@@ -204,6 +204,11 @@ func RewriteSources(text string, resolve func(Base) (string, error)) (string, er
 				return "", err
 			}
 			allowed[strings.ToLower(source)] = true
+
+			// BuildKit emulates the steps of a stage by the platform its FROM names, not by the one its image is for
+			if platform != "" {
+				source = "--platform=" + platform + " " + source
+			}
 		}
 		line := "FROM " + source
 		if stage.Name != "" {

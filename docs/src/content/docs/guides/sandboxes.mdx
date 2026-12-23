@@ -52,6 +52,7 @@ Umpteenth builds the image under these rules:
   These limits apply to builds separately from the job's run limits.
   Docker's classic build API provides no process-count or writable-storage limit, so use a dedicated builder host with bounded storage for untrusted builds.
 - Build steps reach the internet through the egress proxy, whatever the job's network setting.
+  On Kubernetes, a step that ignores the proxy variables reaches public addresses directly, so `network.blocked_targets` and `network.blocked_ports` don't apply to it.
 - `ADD`, custom Dockerfile frontends, `RUN` mounts with a `from` source and deferred `ONBUILD` copies or mounts with source flags fail validation.
   Download files with `curl` in a `RUN` step instead.
 - While `network.allow_private_targets` is `false`, images on a registry at a private address fail the build too, unless they come from `sandbox.registry.repository`.

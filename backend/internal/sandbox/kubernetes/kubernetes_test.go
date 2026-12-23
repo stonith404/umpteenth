@@ -3,8 +3,15 @@
 package kubernetes
 
 import (
+	"encoding/json"
 	"errors"
+	"fmt"
 	"github.com/google/go-containerregistry/pkg/name"
+	ggcrregistry "github.com/google/go-containerregistry/pkg/registry"
+	v1 "github.com/google/go-containerregistry/pkg/v1"
+	"github.com/google/go-containerregistry/pkg/v1/empty"
+	"github.com/google/go-containerregistry/pkg/v1/mutate"
+	"github.com/google/go-containerregistry/pkg/v1/remote"
 	"k8s.io/client-go/rest"
 	"log/slog"
 	"net/http"
@@ -357,4 +364,45 @@ func TestCreateRefusesImagesOnPrivateRegistries(t *testing.T) {
 
 	// The configured registry is the operator's choice
 	require.NoError(t, a.checkRegistry(t.Context(), "10.0.0.9:5000/jobs/job-1:abc"))
+}
+
+// BuildKit resolves tags, indexes and variables by its own rules and with the registry credentials, so it must only get the manifests that were vetted
+func TestBuildKitGetsTheVettedManifests(t *testing.T) {
+	registry := httptest.NewServer(ggcrregistry.New())
+	t.Cleanup(registry.Close)
+	repo, err := name.NewRepository(strings.TrimPrefix(registry.URL, "http://") + "/base")
+	require.NoError(t, err)
+
+	// BuildKit would take the second manifest of this index, whose trigger copies out of an image nothing vetted
+	image := func(onBuild ...string) v1.Image {
+		img, err := mutate.ConfigFile(empty.Image, &v1.ConfigFile{OS: "linux", Architecture: "arm64", Config: v1.Config{OnBuild: onBuild}})
+		require.NoError(t, err)
+		return img
+	}
+	vetted := image()
+	index := mutate.AppendManifests(empty.Index,
+		mutate.IndexAddendum{Add: vetted, Descriptor: v1.Descriptor{Platform: &v1.Platform{OS: "linux", Architecture: "arm64", Variant: "v9"}}},
+		mutate.IndexAddendum{Add: image("COPY --from=private /x /x"), Descriptor: v1.Descriptor{Platform: &v1.Platform{OS: "linux", Architecture: "arm64"}}})
+	require.NoError(t, remote.WriteIndex(repo.Tag("1"), index))
+
+	// The API server keeps the build context and ends the build there
+	var buildContext corev1.ConfigMap
+	api := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_ = json.NewDecoder(r.Body).Decode(&buildContext)
+		http.Error(w, "stop", http.StatusInternalServerError)
+	}))
+	t.Cleanup(api.Close)
+	a := testAdapter(t, Config{Registry: "ghcr.io/acme/jobs"})
+	a.kube, err = newKubeClient(&rest.Config{Host: api.URL}, "test")
+	require.NoError(t, err)
+
+	_, err = (&Builder{a}).BuildImage(t.Context(), sandbox.BuildSpec{
+		WorkspaceID: "workspace-one", Tag: "ghcr.io/acme/jobs/job-1:abc",
+		Dockerfile: fmt.Sprintf("FROM %[1]s AS b\nFROM b${TARGETOS:+usybox:1}\nCOPY --from=%[1]s /x /x\n", repo.Tag("1")),
+	})
+	require.ErrorContains(t, err, "failed to create the build context")
+	digest, err := vetted.Digest()
+	require.NoError(t, err)
+	pinned := repo.Digest(digest.String()).Name()
+	require.Equal(t, fmt.Sprintf("FROM %[1]s AS b\nFROM b\nCOPY --from=%[1]s /x /x\n", pinned), buildContext.Data["Dockerfile"])
 }

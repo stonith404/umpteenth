@@ -51,7 +51,7 @@ spec:
               {{- toYaml .Values.networkPolicy.privateRanges | nindent 14 }}
     {{- include "umpteenth.dnsEgress" $dns | nindent 4 }}
 ---
-# BuildKit pulls base images and pushes job images itself, while build steps go through the egress proxy
+# BuildKit pulls base images and pushes job images itself, while build steps are pointed at the egress proxy but share its network
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:
