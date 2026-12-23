@@ -30,6 +30,7 @@ func TestCheckRejectsAdd(t *testing.T) {
 func TestCheckTriggers(t *testing.T) {
 	require.NoError(t, CheckTriggers([]string{"RUN echo hi", "COPY . /app"}))
 	require.ErrorIs(t, CheckTriggers([]string{"RUN echo hi", "ADD https://example.com/file /file"}), ErrAdd)
+	require.Error(t, CheckTriggers([]string{"ONBUILD ADD https://example.com/file /file"}), "Docker runs a nested trigger one stage later")
 }
 
 func TestCopyImagesLeavesOutStages(t *testing.T) {

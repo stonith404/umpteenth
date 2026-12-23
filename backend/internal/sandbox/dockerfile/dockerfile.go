@@ -85,6 +85,10 @@ func CheckTriggers(triggers []string) error {
 			if strings.EqualFold(node.Value, "add") {
 				return fmt.Errorf("an ONBUILD trigger runs %q: %w", trigger, ErrAdd)
 			}
+			// Docker registers a nested trigger on the stage it runs in, where the next FROM of that stage runs it unchecked
+			if strings.EqualFold(node.Value, "onbuild") {
+				return fmt.Errorf("nested ONBUILD triggers are not supported: %s", trigger)
+			}
 			// Deferred instructions inherit no trusted source context, so remote copies and mounts are refused
 			if strings.EqualFold(node.Value, "copy") || strings.EqualFold(node.Value, "run") {
 				for _, flag := range node.Flags {
