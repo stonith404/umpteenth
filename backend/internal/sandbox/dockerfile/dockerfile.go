@@ -160,7 +160,8 @@ func BaseImages(text string) ([]Base, error) {
 	return bases, nil
 }
 
-// RewriteSources replaces every external FROM and COPY source with an already imported local image ID
+// RewriteSources writes every FROM out as a literal and replaces every external FROM and COPY source with what resolve returns for it
+// The builder expands variables by its own rules and with arguments this package doesn't know, so it must find none left in a source
 // Replacing whole parsed instruction ranges preserves comments, continuations and heredoc bodies of other instructions
 func RewriteSources(text string, resolve func(Base) (string, error)) (string, error) {
 	f, err := parse(text)
@@ -182,6 +183,7 @@ func RewriteSources(text string, resolve func(Base) (string, error)) (string, er
 	}
 	var replacements []replacement
 	stages := map[string]bool{}
+	allowed := map[string]bool{"scratch": true}
 	for i, stage := range f.stages {
 		base, _, err := f.lex.ProcessWord(stage.BaseName, vars)
 		if err != nil {
@@ -191,18 +193,20 @@ func RewriteSources(text string, resolve func(Base) (string, error)) (string, er
 		if err != nil {
 			return "", err
 		}
-		if !stages[strings.ToLower(base)] && base != "scratch" {
-			local, err := resolve(Base{Ref: base, Platform: platform})
+		source := strings.ToLower(base)
+		if !stages[source] && base != "scratch" {
+			source, err = resolve(Base{Ref: base, Platform: platform})
 			if err != nil {
 				return "", err
 			}
-			line := "FROM " + local
-			if stage.Name != "" {
-				line += " AS " + stage.Name
-			}
-			loc := stage.Location
-			replacements = append(replacements, replacement{loc[0].Start.Line - 1, loc[len(loc)-1].End.Line, line})
+			allowed[strings.ToLower(source)] = true
 		}
+		line := "FROM " + source
+		if stage.Name != "" {
+			line += " AS " + stage.Name
+		}
+		loc := stage.Location
+		replacements = append(replacements, replacement{loc[0].Start.Line - 1, loc[len(loc)-1].End.Line, line})
 		for _, cmd := range stage.Commands {
 			copy, ok := cmd.(*instructions.CopyCommand)
 			if !ok || copy.From == "" {
@@ -215,6 +219,7 @@ func RewriteSources(text string, resolve func(Base) (string, error)) (string, er
 			if err != nil {
 				return "", err
 			}
+			allowed[strings.ToLower(local)] = true
 			loc := copy.Location()
 			line := strings.Join(lines[loc[0].Start.Line-1:loc[len(loc)-1].End.Line], "\n")
 			match := fromFlag.FindStringIndex(line)
@@ -232,5 +237,29 @@ func RewriteSources(text string, resolve func(Base) (string, error)) (string, er
 	for _, r := range replacements {
 		lines = append(append(append([]string{}, lines[:r.start]...), r.text), lines[r.end:]...)
 	}
-	return strings.Join(lines, "\n"), nil
+	text = strings.Join(lines, "\n")
+
+	// The builder parses the result itself, so parse it once more to be sure that it reads no source but the ones settled on above
+	f, err = parse(text)
+	if err != nil {
+		return "", err
+	}
+	for i, stage := range f.stages {
+		if !allowed[strings.ToLower(stage.BaseName)] {
+			return "", fmt.Errorf("unsupported FROM syntax: %s", stage.BaseName)
+		}
+		for _, cmd := range stage.Commands {
+			copy, ok := cmd.(*instructions.CopyCommand)
+			if !ok || copy.From == "" || allowed[strings.ToLower(copy.From)] {
+				continue
+			}
+			if n, err := strconv.Atoi(copy.From); err != nil || n < 0 || n >= i {
+				return "", fmt.Errorf("unsupported COPY source syntax: --from=%s", copy.From)
+			}
+		}
+		if stage.Name != "" {
+			allowed[strings.ToLower(stage.Name)] = true
+		}
+	}
+	return text, nil
 }

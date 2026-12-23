@@ -84,3 +84,41 @@ COPY \
 	require.NotContains(t, rewritten, "--from=registry.example")
 	require.NoError(t, Check(rewritten))
 }
+
+// The builder expands variables with arguments and forms the check doesn't know, so it must only ever get sources the check wrote out
+func TestRewriteSourcesLeavesTheBuilderNothingToExpand(t *testing.T) {
+	imported := "sha256:" + strings.Repeat("a", 64)
+	for name, tc := range map[string]struct {
+		text  string
+		froms []string
+	}{
+		"proxy build argument":  {"ARG HTTP_PROXY=\nFROM alpine AS v1\nFROM ${HTTP_PROXY:+secret:}v1\n", []string{"FROM " + imported + " AS v1", "FROM v1"}},
+		"platform argument":     {"FROM alpine AS b\nFROM b${TARGETOS:+usybox:1}\n", []string{"FROM " + imported + " AS b", "FROM b"}},
+		"argument from another": {"ARG A=secret:1\nARG B=${A}\nFROM alpine\nFROM ${B/?{A?/scratch}\n", []string{"FROM " + imported, "FROM scratch"}},
+		"unset argument":        {"ARG A\nFROM alpine AS b\nFROM ${A-secret:1}${A+b}\n", []string{"FROM " + imported + " AS b", "FROM b"}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			rewritten, err := RewriteSources(tc.text, func(base Base) (string, error) {
+				assert.Equal(t, "alpine", base.Ref)
+				return imported, nil
+			})
+			require.NoError(t, err)
+			var froms []string
+			for line := range strings.Lines(rewritten) {
+				if strings.HasPrefix(line, "FROM") {
+					froms = append(froms, strings.TrimSpace(line))
+				}
+			}
+			assert.Equal(t, tc.froms, froms)
+		})
+	}
+
+	// Text that only looks like the flag must not be rewritten in its place
+	for _, text := range []string{
+		"FROM scratch\nCOPY \\\n# --from=x\n --from=registry.example/tool:1 /a /a\n",
+		"FROM scratch\nCOPY --chown=--from=x --from=registry.example/tool:1 /a /a\n",
+	} {
+		_, err := RewriteSources(text, func(Base) (string, error) { return imported, nil })
+		require.ErrorContains(t, err, "unsupported COPY source syntax", text)
+	}
+}
