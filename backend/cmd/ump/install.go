@@ -32,6 +32,11 @@ func init() {
 		Internal: true,
 		Run:      runInstall,
 	})
+	register("check-dirs", command{
+		Summary:  "Fail if the image has a link on the way to a directory something gets mounted at",
+		Internal: true,
+		Run:      runCheckDirs,
+	})
 }
 
 // runInstall copies the running binary, which lets an init container hand ump to a sandbox whose image doesn't have it
@@ -43,6 +48,19 @@ func runInstall(args []string) int {
 	if err := copySelf(args[0]); err != nil {
 		errorf("install", "%v", err)
 		return 1
+	}
+	return 0
+}
+
+// runCheckDirs makes sure mounts land where the adapter wants them, which it has to know before anything is mounted
+// A link could otherwise lead a host folder over the sandbox's own directories, such as the one root runs ump from
+func runCheckDirs(dirs []string) int {
+	for _, dir := range dirs {
+		// Creating the missing directories does no harm, since the container that runs this is thrown away
+		if err := makeDirs(layoutRoot, dir, os.Getuid(), os.Getgid()); err != nil {
+			errorf("check-dirs", "%v", err)
+			return 1
+		}
 	}
 	return 0
 }

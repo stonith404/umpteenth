@@ -269,6 +269,16 @@ func TestAnImageCannotLeadRootElsewhere(t *testing.T) {
 	_, err = create("bin", "rm -rf /usr/local/bin && mkdir -p /usr/local && ln -s /ump/folders/data /usr/local/bin", folder)
 	require.ErrorContains(t, err, "a link or a file at /usr/local/bin")
 
+	// A link can also lead the folder's mount over the ump that root runs or over another directory of the sandbox, where no link is left to see once it is mounted
+	for name, step := range map[string]string{
+		"ump":    "mkdir -p /ump/folders /opt/umpteenth && ln -s /opt/umpteenth /ump/folders/data",
+		"opt":    "rm -rf /opt && ln -s /ump/folders/data /opt",
+		"target": "mkdir -p /usr/local/bin /ump/folders && ln -s /usr/local/bin /ump/folders/data",
+	} {
+		_, err = create(name, step, folder)
+		require.ErrorContains(t, err, "the image has a link or a file at", name)
+	}
+
 	// Neither a ump of the image's own nor a pipe that would keep ump init waiting gets anything of the image to run as root
 	sb, err := create("early", `mkdir -p /usr/local/bin /etc/ssh/ssh_config.d && mkfifo /etc/ssh/ssh_config.d/ump.conf && printf '#!/bin/sh\nid -u > /ran\n' > /usr/local/bin/ump && chmod +x /usr/local/bin/ump`, folder)
 	require.NoError(t, err)

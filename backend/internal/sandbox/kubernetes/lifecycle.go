@@ -314,6 +314,44 @@ func (a *Adapter) podSpec(name string, spec sandbox.Spec) *corev1.Pod {
 		volumeMounts = append(volumeMounts, corev1.VolumeMount{Name: name, MountPath: sandbox.MountDir + "/" + m.Name, SubPath: subPath, ReadOnly: readOnly})
 	}
 
+	helperResources := corev1.ResourceRequirements{
+		Requests: corev1.ResourceList{corev1.ResourceCPU: resource.MustParse("10m"), corev1.ResourceMemory: resource.MustParse("16Mi")},
+		Limits:   corev1.ResourceList{corev1.ResourceCPU: resource.MustParse("500m"), corev1.ResourceMemory: resource.MustParse("64Mi")},
+	}
+	initContainers := []corev1.Container{{
+		Name:            "ump",
+		Image:           a.cfg.BootstrapImage,
+		ImagePullPolicy: corev1.PullIfNotPresent,
+		Command:         []string{sandbox.UmpBinary, "install", bootstrapUmp},
+		VolumeMounts:    []corev1.VolumeMount{{Name: "ump", MountPath: bootstrapDir}},
+		Resources:       helperResources,
+		SecurityContext: &corev1.SecurityContext{
+			RunAsUser:                new(int64(65532)),
+			RunAsNonRoot:             new(true),
+			AllowPrivilegeEscalation: new(false),
+			ReadOnlyRootFilesystem:   new(true),
+			Capabilities:             &corev1.Capabilities{Drop: []corev1.Capability{"ALL"}},
+		},
+	}}
+
+	// A link in the image could lead a folder's mount over ump itself, so another container of the image checks the way there before the folders are mounted
+	if len(spec.Mounts) > 0 {
+		check := []string{bootstrapUmp, "check-dirs", bootstrapDir}
+		for _, m := range spec.Mounts {
+			check = append(check, sandbox.MountDir+"/"+m.Name)
+		}
+		initContainers = append(initContainers, corev1.Container{
+			Name:                     "folders",
+			Image:                    spec.Image,
+			ImagePullPolicy:          corev1.PullIfNotPresent,
+			Command:                  check,
+			TerminationMessagePolicy: corev1.TerminationMessageFallbackToLogsOnError,
+			VolumeMounts:             volumeMounts[:1],
+			Resources:                helperResources,
+			SecurityContext:          securityContext,
+		})
+	}
+
 	pod := &corev1.Pod{
 		ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: a.ns, Labels: labels, Annotations: annotations},
 		Spec: corev1.PodSpec{
@@ -325,24 +363,7 @@ func (a *Adapter) podSpec(name string, spec sandbox.Spec) *corev1.Pod {
 			NodeSelector:                  a.nodeSelector,
 			Tolerations:                   a.tolerations,
 			SecurityContext:               &corev1.PodSecurityContext{SeccompProfile: &corev1.SeccompProfile{Type: corev1.SeccompProfileTypeRuntimeDefault}},
-			InitContainers: []corev1.Container{{
-				Name:            "ump",
-				Image:           a.cfg.BootstrapImage,
-				ImagePullPolicy: corev1.PullIfNotPresent,
-				Command:         []string{sandbox.UmpBinary, "install", bootstrapUmp},
-				VolumeMounts:    []corev1.VolumeMount{{Name: "ump", MountPath: bootstrapDir}},
-				Resources: corev1.ResourceRequirements{
-					Requests: corev1.ResourceList{corev1.ResourceCPU: resource.MustParse("10m"), corev1.ResourceMemory: resource.MustParse("16Mi")},
-					Limits:   corev1.ResourceList{corev1.ResourceCPU: resource.MustParse("500m"), corev1.ResourceMemory: resource.MustParse("64Mi")},
-				},
-				SecurityContext: &corev1.SecurityContext{
-					RunAsUser:                new(int64(65532)),
-					RunAsNonRoot:             new(true),
-					AllowPrivilegeEscalation: new(false),
-					ReadOnlyRootFilesystem:   new(true),
-					Capabilities:             &corev1.Capabilities{Drop: []corev1.Capability{"ALL"}},
-				},
-			}},
+			InitContainers:                initContainers,
 			Containers: []corev1.Container{{
 				Name:            sandboxContainer,
 				Image:           spec.Image,

@@ -78,6 +78,13 @@ func TestPodSpecMountsHostFolders(t *testing.T) {
 	assert.True(t, pod.Spec.Containers[0].VolumeMounts[2].ReadOnly)
 	assert.False(t, pod.Spec.Volumes[1].PersistentVolumeClaim.ReadOnly)
 	assert.True(t, pod.Spec.Volumes[2].PersistentVolumeClaim.ReadOnly)
+
+	// The image is checked for links on the way to every mount in a container of its own, where no folder is mounted yet
+	require.Len(t, pod.Spec.InitContainers, 2)
+	check := pod.Spec.InitContainers[1]
+	assert.Equal(t, "debian", check.Image)
+	assert.Equal(t, []string{bootstrapUmp, "check-dirs", bootstrapDir, "/ump/folders/www", "/ump/folders/logs"}, check.Command)
+	assert.Equal(t, []corev1.VolumeMount{{Name: "ump", MountPath: bootstrapDir, ReadOnly: true}}, check.VolumeMounts)
 }
 
 func TestPodSpecHardensTheSandbox(t *testing.T) {
