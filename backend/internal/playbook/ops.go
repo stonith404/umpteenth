@@ -122,6 +122,8 @@ type ApplyContext struct {
 	BaseImage string
 	// Network is the job's network setting, which decides whether reflection may change the Dockerfile without review
 	Network sandbox.NetworkPolicy
+	// StdioCredentials tells whether the job has a stdio MCP server with environment variables, which only a trusted image keeps from the agent
+	StdioCredentials bool
 	// ImageBuilds tells whether the sandbox adapter can build job images, so software can move into the Dockerfile instead of scripts installing it
 	ImageBuilds bool
 	// Secrets are values that must never be written into the playbook
@@ -414,9 +416,16 @@ func (c *Content) setDockerfile(op Op, actx ApplyContext) (string, []string, err
 		}
 	}
 
+	changed := c.Dockerfile == nil || *c.Dockerfile != dockerfile
+
 	// Image builds always reach the internet, so a changed Dockerfile of a job without internet access must not be built before a person approves it
-	if actx.Network != sandbox.NetworkInternet && actx.Network != sandbox.NetworkUnrestricted && (c.Dockerfile == nil || *c.Dockerfile != dockerfile) {
+	if changed && actx.Network != sandbox.NetworkInternet && actx.Network != sandbox.NetworkUnrestricted {
 		flags = append(flags, "image builds reach the internet, which this job's network setting forbids")
+	}
+
+	// Build steps run as root and can replace the programs a stdio MCP server starts with, so a package the agent was talked into could read the server's credentials in every later run
+	if changed && actx.StdioCredentials {
+		flags = append(flags, "the image runs a stdio MCP server that has environment variables, which a package it installs could read")
 	}
 	c.Dockerfile = &dockerfile
 	return "dockerfile", flags, nil

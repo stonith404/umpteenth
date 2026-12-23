@@ -54,6 +54,24 @@ func attach(t *testing.T, m *Module, ctx context.Context, jobID, name, url strin
 	testutil.Exec(t, m.db, "INSERT INTO job_mcp_servers (job_id, mcp_server_id) VALUES ($1, $2)", jobID, server.ID)
 }
 
+func TestOnlyStdioServersWithAnEnvironmentHoldCredentials(t *testing.T) {
+	m, ctx, wid := newTestModule(t)
+	for _, tt := range []struct {
+		server serverBody
+		want   bool
+	}{
+		{serverBody{Name: "remote", Transport: "http", URL: "http://127.0.0.1:1/mcp", Headers: map[string]string{"X-Key": "k"}}, false},
+		{serverBody{Name: "plain", Transport: "stdio", Command: "npx"}, false},
+		{serverBody{Name: "keyed", Transport: "stdio", Command: "npx", Env: map[string]string{"KEY": "k"}}, true},
+	} {
+		jobID := testutil.SeedJob(t, m.db, wid, "skip")
+		testutil.Exec(t, m.db, "INSERT INTO job_mcp_servers (job_id, mcp_server_id) VALUES ($1, $2)", jobID, addServer(t, m, ctx, tt.server).ID)
+		got, err := m.HasStdioCredentials(ctx, wid, jobID)
+		require.NoError(t, err)
+		require.Equal(t, tt.want, got, tt.server.Name)
+	}
+}
+
 func toolNames(tools []agent.Tool) []string {
 	names := make([]string, 0, len(tools))
 	for _, tool := range tools {

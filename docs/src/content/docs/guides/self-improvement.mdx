@@ -68,11 +68,12 @@ The change applies untried, and the **Learned** tab says why.
 
 ### Held for review
 
-Umpteenth holds a change back instead of applying it in three cases:
+Umpteenth holds a change back instead of applying it in four cases:
 
 - A Dockerfile builds on a base image the job doesn't use yet, pipes a download into a shell, `ADD`s a file from a URL, or copies files out of another image.
 - A learning, script or Dockerfile would contain the value of one of the job's secrets, or something shaped like a credential, such as a GitHub token or an AWS access key.
 - A Dockerfile changes for a job set to **No network** or **Allowed domains only**, since image builds reach the internet.
+- A Dockerfile changes for a job with a [stdio MCP server](../mcp/#add-a-stdio-server) that has environment variables, since a package in the image could read them.
 
 Umpteenth has no approve button for held playbook changes, so they never apply by themselves.
 To apply one, copy what you trust from the change on the **Learned** tab into the playbook with **Edit as JSON** on the **Playbook** tab.

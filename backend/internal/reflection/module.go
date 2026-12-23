@@ -68,6 +68,11 @@ type SettingsReader interface {
 	Get(ctx context.Context, workspaceID string) (settings.WorkspaceSettings, error)
 }
 
+// StdioCredentials tells whether a job has a stdio MCP server with environment variables
+type StdioCredentials interface {
+	HasStdioCredentials(ctx context.Context, workspaceID, jobID string) (bool, error)
+}
+
 type Dependencies struct {
 	DB       *database.DB
 	Actors   francishost.Host
@@ -80,6 +85,7 @@ type Dependencies struct {
 	// Images is nil when the sandbox adapter cannot build images, and reflection then never changes the Dockerfile
 	Images   ImageVerifier
 	Demotion DemotionChecker
+	MCP      StdioCredentials
 	// State reads the job's state, which reflection shows so scripts keep the keys runs use, and is nil in tests that don't need it
 	State runner.StateStores
 	// JobEditor serves the suggestion routes, which tests that only reflect leave out

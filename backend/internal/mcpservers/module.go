@@ -9,6 +9,7 @@ import (
 	"log/slog"
 	"maps"
 	"net/http"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -178,6 +179,20 @@ func (m *Module) ToolsForRun(ctx context.Context, rc runner.RunContext) (runner.
 	}
 	connectCtx, cancel := context.WithCancel(ctx)
 	return &runServers{m: m, rc: rc, ctx: connectCtx, cancel: cancel, pending: enabled, unavailable: map[string]string{}}, nil
+}
+
+// HasStdioCredentials reports whether one of the job's stdio servers has environment variables, which often hold secrets
+// Disabled servers count too, since they can be turned on again at any time
+func (m *Module) HasStdioCredentials(ctx context.Context, workspaceID, jobID string) (bool, error) {
+	rows, err := m.queries.ListJobServers(ctx, mcpserversdb.ListJobServersParams{WorkspaceID: workspaceID, JobID: jobID})
+	if err != nil {
+		return false, fmt.Errorf("failed to load MCP servers: %w", err)
+	}
+	return slices.ContainsFunc(rows, func(row mcpserversdb.ListJobServersRow) bool {
+		var env map[string]string
+		_ = json.Unmarshal([]byte(row.Env), &env)
+		return row.Transport == mcp.TransportStdio && len(env) > 0
+	}), nil
 }
 
 type serverDto struct {

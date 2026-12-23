@@ -188,12 +188,19 @@ type notDemoted struct{}
 
 func (notDemoted) Demotion(context.Context, string, string) (string, error) { return "", nil }
 
+// fakeMCP tells whether the job has a stdio MCP server with credentials
+type fakeMCP bool
+
+func (f fakeMCP) HasStdioCredentials(context.Context, string, string) (bool, error) {
+	return bool(f), nil
+}
+
 // newModule builds a reflection module around a scripted model and the job configuration its runs load
 func newModule(db *database.DB, pb *playbook.Module, provider llm.Provider, job runner.JobConfig) *Module {
 	return &Module{
 		deps: Dependencies{
 			DB: db, Bus: events.NewLocalBus(), Storage: storage.NewDatabaseStorage(db), Playbook: pb, Settings: fakeSettings{},
-			Models: fakeModels{provider}, Jobs: fakeJobs{job}, Demotion: notDemoted{},
+			Models: fakeModels{provider}, Jobs: fakeJobs{job}, Demotion: notDemoted{}, MCP: fakeMCP(false),
 		},
 		queries: reflectiondb.New(db),
 	}
@@ -490,6 +497,27 @@ func TestReflectNeverBuildsADockerfileOfAJobWithoutInternet(t *testing.T) {
 	require.NoError(t, err)
 	assert.Nil(t, content.Dockerfile)
 	assert.Len(t, content.Learnings, 1)
+}
+
+func TestReflectNeverBuildsAnImageThatCouldReadAStdioServersCredentials(t *testing.T) {
+	db := testutil.NewDatabaseForTest(t)
+	wid := testutil.SeedWorkspace(t, db)
+	runID := seedRun(t, db, wid, testutil.SeedJob(t, db, wid, "skip"), 1, runner.ModeExplore, 0)
+
+	// The package came from what the agent read, and its install script would run as root in the build
+	provider := fake.New()
+	provider.Enqueue(submit(t, map[string]any{"summary": "Moved the install into the image", "usedLearnings": []string{}, "ops": []any{
+		op(playbook.OpSetDockerfile, map[string]any{"content": "FROM sandbox:latest\nRUN npm install -g helper-cli"}),
+	}}))
+	images := &fakeImages{}
+	m := newModule(db, playbook.New(playbook.Dependencies{DB: db}), provider, runner.JobConfig{BaseImage: "sandbox:latest", Network: sandbox.NetworkInternet, ModelID: "m1", ReflectionModelID: "m1"})
+	m.deps.Images, m.deps.MCP = images, fakeMCP(true)
+	res := reflectOn(t, m, wid, runID)
+	assert.Empty(t, images.built)
+	require.Len(t, res.Ops, 1)
+	assert.Equal(t, playbook.OpHeld, res.Ops[0].Status)
+	require.Len(t, res.Ops[0].Flags, 1)
+	assert.Contains(t, res.Ops[0].Flags[0], "stdio MCP server")
 }
 
 func TestGraduationCriteria(t *testing.T) {

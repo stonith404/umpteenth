@@ -121,6 +121,12 @@ func (m *Module) reflect(ctx context.Context, run reflectiondb.GetRunRow) (resul
 		if err != nil {
 			return res, err
 		}
+
+		// The job's MCP servers may have changed while the model answered
+		actx.StdioCredentials, err = m.deps.MCP.HasStdioCredentials(ctx, run.WorkspaceID, run.JobID)
+		if err != nil {
+			return res, err
+		}
 		next, results = playbook.Apply(current, ans.Ops, actx)
 		err = m.verifyDockerfile(ctx, run.JobID, current, &next, results)
 		if err != nil {

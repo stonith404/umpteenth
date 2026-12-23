@@ -132,6 +132,7 @@ Model API keys stay on the host, and code in the sandbox reaches models only thr
 Umpteenth connects to HTTP MCP servers from the host too, so their headers and OAuth tokens never enter the sandbox.
 A stdio MCP server runs inside the sandbox as a separate user, whose environment the agent can't read.
 In a job with **Run as root**, Umpteenth skips stdio servers that have environment variables, since root could read them.
+Image builds run as root too, so reflection holds its Dockerfile changes back for your review in a job with such a server.
 
 Secrets you map to a job enter its sandbox as environment variables, and every process there can read them, the agent included.
 Umpteenth doesn't mask them in command output, so a command that prints one puts it in the run's timeline and in the model's context.
