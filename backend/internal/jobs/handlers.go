@@ -66,16 +66,16 @@ func (m *Module) list(ctx context.Context, in *listInput) (*httpserver.Paginated
 	wid := principal.WorkspaceID(ctx)
 	q := listquery.New(listSpec).WhereEq("j.workspace_id", wid).Where("j.archived_at IS NULL")
 
-	// The scan keeps what the next mode depends on next to each job, in the order of the page
-	var modeInputs []listModeInput
+	graduated := map[string]int64{}
 	items, total, err := listquery.Run(ctx, m.deps.DB, q, in.ToQuery(), func(rows *sql.Rows) (JobListDto, error) {
 		var (
-			d    JobListDto
-			spec string
-			mi   listModeInput
+			d                JobListDto
+			spec             string
+			graduatedVersion *int64
+			content          *string
 		)
 		err := rows.Scan(&d.ID, &d.Name, &d.Cron, &d.Timezone, &d.Paused, &spec, &d.NextRunAt, &d.Graduate, &d.CreatedAt, &d.UpdatedAt,
-			&d.RunCount, &mi.graduatedVersion, &mi.content)
+			&d.RunCount, &graduatedVersion, &content)
 		if err != nil {
 			return d, err
 		}
@@ -87,19 +87,22 @@ func (m *Module) list(ctx context.Context, in *listInput) (*httpserver.Paginated
 		if d.Inputs == nil {
 			d.Inputs = []IOField{}
 		}
-		modeInputs = append(modeInputs, mi)
-		return d, nil
+
+		// Each playbook is reduced to its mode before the next row is read, since a page of large playbooks doesn't fit in memory at once
+		graduated[d.ID] = deref(graduatedVersion)
+		d.NextMode, err = nextModeOf(content, d.Graduate)
+		return d, err
 	})
 	if err != nil {
 		return nil, err
 	}
 
-	// The run history and the next modes are loaded for the whole page at once, so the query count doesn't grow with the page size
+	// The run history and the demotions are loaded for the whole page at once, so the query count doesn't grow with the page size
 	err = m.addRecentRuns(ctx, wid, items)
 	if err != nil {
 		return nil, err
 	}
-	err = m.addNextModes(ctx, wid, items, modeInputs)
+	err = m.applyDemotions(ctx, wid, items, graduated)
 	if err != nil {
 		return nil, err
 	}

@@ -14,13 +14,6 @@ import (
 // recentRunsPerJob is how many runs each row of the jobs list shows in its history strip
 const recentRunsPerJob = 10
 
-// listModeInput is what the jobs list reads with each job to decide its next mode
-type listModeInput struct {
-	// content is the job's current playbook, nil when it has none yet
-	content          *string
-	graduatedVersion *int64
-}
-
 // perJobUnion joins one branch per job with UNION ALL, and each branch stops after its own LIMIT
 // A window function numbering the runs of the page's jobs would read every run they ever had, while each branch here reads a few entries of the runs_job_queued index
 // branch is a SELECT in which $1 is the workspace, $2 the limit, %[1]s the job's placeholder and %[2]s the job's extra placeholder
@@ -98,62 +91,63 @@ func (m *Module) addRecentRuns(ctx context.Context, wid string, items []JobListD
 	return nil
 }
 
-// addNextModes decides the mode of each job's next run with the rules of the job page
-func (m *Module) addNextModes(ctx context.Context, wid string, items []JobListDto, inputs []listModeInput) error {
-	// Each job's current playbook is parsed like the playbook module loads it, and a job without one has an empty playbook
-	contents := make([]playbook.Content, len(items))
-	graduated := map[string]int64{}
-	var demotable []string
-	for i, d := range items {
-		if inputs[i].content != nil {
-			err := json.Unmarshal([]byte(*inputs[i].content), &contents[i])
-			if err != nil {
-				return fmt.Errorf("invalid playbook content of job %s: %w", d.ID, err)
-			}
+// nextModeOf decides a job's next mode from its stored playbook, which is nil for a job that has none yet
+func nextModeOf(raw *string, graduate bool) (string, error) {
+	// The playbook is parsed like the playbook module loads it
+	var content playbook.Content
+	if raw != nil {
+		err := json.Unmarshal([]byte(*raw), &content)
+		if err != nil {
+			return "", fmt.Errorf("invalid playbook content: %w", err)
 		}
-		contents[i].Normalize()
+	}
+	content.Normalize()
+	return modeFor(content, graduate), nil
+}
 
-		// Demotion only changes the mode of a job with a main script that it may run
-		if contents[i].Main != nil && d.Graduate {
-			graduated[d.ID] = deref(inputs[i].graduatedVersion)
-			demotable = append(demotable, d.ID)
+// applyDemotions switches the scripted jobs that are demoted back to Assisted, with the rules of the job page
+// graduated holds each job's graduated version
+func (m *Module) applyDemotions(ctx context.Context, wid string, items []JobListDto, graduated map[string]int64) error {
+	var scripted []string
+	for _, d := range items {
+		if d.NextMode == ModeScripted {
+			scripted = append(scripted, d.ID)
 		}
+	}
+	if len(scripted) == 0 {
+		return nil
 	}
 
 	// The demotion check reads the same runs as RecentScriptedRuns, for every graduated job at once
-	demoted := map[string]bool{}
-	if len(demotable) > 0 {
-		query, args := perJobUnion(
-			"SELECT job_id, fell_back, handed_over FROM runs WHERE workspace_id = $1 AND job_id = %[1]s AND mode = 'scripted' AND playbook_version >= %[2]s AND status IN ('succeeded', 'failed', 'timed_out') ORDER BY number DESC LIMIT $2",
-			wid, demotionWindow, demotable, func(jobID string) any { return graduated[jobID] })
-		rows, err := m.deps.DB.QueryContext(ctx, query, args...)
+	query, args := perJobUnion(
+		"SELECT job_id, fell_back, handed_over FROM runs WHERE workspace_id = $1 AND job_id = %[1]s AND mode = 'scripted' AND playbook_version >= %[2]s AND status IN ('succeeded', 'failed', 'timed_out') ORDER BY number DESC LIMIT $2",
+		wid, demotionWindow, scripted, func(jobID string) any { return graduated[jobID] })
+	rows, err := m.deps.DB.QueryContext(ctx, query, args...)
+	if err != nil {
+		return fmt.Errorf("failed to load recent scripted runs: %w", err)
+	}
+	defer rows.Close()
+	runs := map[string][]scriptedRun{}
+	for rows.Next() {
+		var (
+			jobID string
+			run   scriptedRun
+		)
+		err = rows.Scan(&jobID, &run.FellBack, &run.HandedOver)
 		if err != nil {
-			return fmt.Errorf("failed to load recent scripted runs: %w", err)
+			return fmt.Errorf("failed to scan recent scripted run: %w", err)
 		}
-		defer rows.Close()
-		runs := map[string][]scriptedRun{}
-		for rows.Next() {
-			var (
-				jobID string
-				run   scriptedRun
-			)
-			err = rows.Scan(&jobID, &run.FellBack, &run.HandedOver)
-			if err != nil {
-				return fmt.Errorf("failed to scan recent scripted run: %w", err)
-			}
-			runs[jobID] = append(runs[jobID], run)
-		}
-		err = rows.Err()
-		if err != nil {
-			return fmt.Errorf("failed to load recent scripted runs: %w", err)
-		}
-		for id, r := range runs {
-			demoted[id] = demotedBy(r) != ""
-		}
+		runs[jobID] = append(runs[jobID], run)
+	}
+	err = rows.Err()
+	if err != nil {
+		return fmt.Errorf("failed to load recent scripted runs: %w", err)
 	}
 
 	for i := range items {
-		items[i].NextMode = modeFor(contents[i], items[i].Graduate, demoted[items[i].ID])
+		if demotedBy(runs[items[i].ID]) != "" {
+			items[i].NextMode = ModeAssisted
+		}
 	}
 	return nil
 }

@@ -118,22 +118,26 @@ func (m *Module) nextMode(ctx context.Context, job jobsdb.Job) (mode, demotion s
 	if err != nil {
 		return "", "", fmt.Errorf("failed to load the playbook: %w", err)
 	}
-	if content.Main != nil {
+	mode = modeFor(content, job.Graduate)
+	if mode == ModeScripted {
 		demotion, err = m.demotion(ctx, job)
 		if err != nil {
 			return "", "", err
 		}
+		if demotion != "" {
+			mode = ModeAssisted
+		}
 	}
-	return modeFor(content, job.Graduate, demotion != ""), demotion, nil
+	return mode, demotion, nil
 }
 
-// modeFor applies the mode rules to a job's current playbook, whether it may graduate and whether it is demoted
+// modeFor applies the mode rules to a job's current playbook and whether it may graduate, where a scripted job can still turn out to be demoted
 // The job page and the jobs list both decide the next mode here, so they never disagree
-func modeFor(content playbook.Content, graduate, demoted bool) string {
+func modeFor(content playbook.Content, graduate bool) string {
 	switch {
 	case content.IsEmpty():
 		return ModeExplore
-	case content.Main == nil || !graduate || demoted:
+	case content.Main == nil || !graduate:
 		return ModeAssisted
 	}
 	return ModeScripted

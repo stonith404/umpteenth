@@ -4,6 +4,8 @@ package jobs
 
 import (
 	"encoding/json"
+	"runtime"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -149,4 +151,47 @@ func TestListSearchFoldsNonASCIICapitals(t *testing.T) {
 		require.NoError(t, err)
 		require.Len(t, out.Body.Items, 1, "engine %s, search %q", db.Engine(), term)
 	}
+}
+
+func TestListKeepsOnePlaybookInMemoryAtATime(t *testing.T) {
+	m, _, db := newTestModule(t)
+	wid := testutil.SeedWorkspace(t, db)
+	ctx := principal.WithPrincipal(t.Context(), principal.Principal{WorkspaceID: wid})
+
+	// JSON escapes every < to six bytes, so each stored playbook is far larger than the text someone typed
+	raw, err := json.Marshal(playbook.Content{Learnings: []playbook.Learning{{ID: "L1", Kind: "fact", Text: strings.Repeat("<", 1<<20), Status: "active"}}})
+	require.NoError(t, err)
+	for range 30 {
+		id := testutil.SeedJob(t, db, wid, ConcurrencySkip)
+		testutil.Exec(t, db, "INSERT INTO playbook_versions (job_id, version, content, author, created_at) VALUES ($1, 1, $2, 'user', 1)", id, string(raw))
+		testutil.Exec(t, db, "UPDATE jobs SET playbook_version = 1 WHERE id = $1", id)
+	}
+
+	// Sample the memory that is still referenced while the list loads
+	live := func() uint64 {
+		runtime.GC()
+		var s runtime.MemStats
+		runtime.ReadMemStats(&s)
+		return s.HeapAlloc
+	}
+	before, peak := live(), uint64(0)
+	done, sampled := make(chan struct{}), make(chan struct{})
+	go func() {
+		defer close(sampled)
+		for {
+			select {
+			case <-done:
+				return
+			default:
+				peak = max(peak, live())
+			}
+		}
+	}()
+	out, err := m.list(ctx, &listInput{ListParams: httpserver.ListParams{Page: 1, PageSize: 100}})
+	close(done)
+	<-sampled
+	require.NoError(t, err)
+	require.Len(t, out.Body.Items, 30)
+	assert.Equal(t, ModeAssisted, out.Body.Items[0].NextMode)
+	assert.Less(t, peak, before+60<<20)
 }
