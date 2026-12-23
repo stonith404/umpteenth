@@ -89,3 +89,18 @@ func TestCollectingStopsAtTooManyEntries(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, stored, maxCollectedEntries-1)
 }
+
+func TestCollectingSkipsFilesWithInvalidNames(t *testing.T) {
+	store := storage.NewDatabaseStorage(testutil.NewDatabaseForTest(t))
+	r := &Runner{d: Deps{Storage: store}}
+	var archive bytes.Buffer
+	tw := tar.NewWriter(&archive)
+	for _, name := range []string{"\xff/hidden", "report.csv"} {
+		require.NoError(t, tw.WriteHeader(&tar.Header{Typeflag: tar.TypeReg, Name: name}))
+	}
+	require.NoError(t, tw.Close())
+
+	collected, err := r.collectDir(t.Context(), archiveSandbox{archive: archive.Bytes()}, "/ump/outputs", "runs/a/", maxArtifactsBytes)
+	require.ErrorContains(t, err, `"\xff/hidden"`)
+	require.Equal(t, []string{"report.csv"}, collected)
+}

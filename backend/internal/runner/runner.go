@@ -13,6 +13,7 @@ import (
 	"path"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/stonith404/umpteenth/backend/internal/agent"
 	"github.com/stonith404/umpteenth/backend/internal/database"
@@ -610,11 +611,12 @@ func (r *Runner) collectDir(ctx context.Context, sb sandbox.Sandbox, dir, prefix
 
 	tr := tar.NewReader(archive)
 	var collected []string
+	var skipped error
 	entries := 0
 	for {
 		hdr, err := tr.Next()
 		if errors.Is(err, io.EOF) {
-			return collected, nil
+			return collected, skipped
 		}
 		if err != nil {
 			return collected, err
@@ -630,6 +632,12 @@ func (r *Runner) collectDir(ctx context.Context, sb sandbox.Sandbox, dir, prefix
 			return collected, fmt.Errorf("%w: only %d files and folders are kept", sandbox.ErrOutputTooLarge, maxCollectedEntries)
 		}
 		if hdr.Typeflag != tar.TypeReg {
+			continue
+		}
+
+		// The filesystem storage can't list a run's files again once one of them has such a name, and Postgres refuses it
+		if !utf8.ValidString(name) {
+			skipped = fmt.Errorf("the name of the file %q is not valid UTF-8", name)
 			continue
 		}
 
