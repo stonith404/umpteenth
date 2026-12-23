@@ -163,6 +163,8 @@ func connectStdio(ctx context.Context, cfg ServerConfig, sb sandbox.Sandbox) (*S
 // Tool discovery limits bound the memory retained from an untrusted MCP server
 const (
 	maxToolPages = 100
+	// maxToolName is the longest name the MCP spec recommends, which matters since a run records the name with every call
+	maxToolName  = 128
 	maxTools     = 512
 	maxToolBytes = 8 << 20
 )
@@ -188,7 +190,7 @@ func (b *ToolBudget) Add(info ToolInfo) error {
 }
 
 // Tools lists the server's tools, filtered by the allow-list
-// A name the server lists twice is kept once, since model APIs reject duplicate tool names
+// A name the server lists twice is kept once, since model APIs reject duplicate tool names, and a tool with an overlong name is left out
 func (s *Session) Tools(ctx context.Context) ([]ToolInfo, error) {
 	var out []ToolInfo
 	var budget ToolBudget
@@ -201,7 +203,7 @@ func (s *Session) Tools(ctx context.Context) ([]ToolInfo, error) {
 			return nil, fmt.Errorf("failed to list tools of %s: %w", s.cfg.Name, err)
 		}
 		for _, t := range res.Tools {
-			if seen[t.Name] || (s.cfg.AllowedTools != nil && !slices.Contains(s.cfg.AllowedTools, t.Name)) {
+			if seen[t.Name] || len(t.Name) > maxToolName || (s.cfg.AllowedTools != nil && !slices.Contains(s.cfg.AllowedTools, t.Name)) {
 				continue
 			}
 			seen[t.Name] = true

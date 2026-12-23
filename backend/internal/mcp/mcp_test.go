@@ -55,6 +55,18 @@ func TestDuplicateToolNamesAreListedOnce(t *testing.T) {
 	require.Len(t, tools, 1)
 }
 
+func TestToolsWithOverlongNamesAreLeftOut(t *testing.T) {
+	schema := map[string]any{"type": "object"}
+	longest := strings.Repeat("n", 128)
+	s := hostileSession(t, func(string) *sdk.ListToolsResult {
+		return &sdk.ListToolsResult{Tools: []*sdk.Tool{{Name: longest + "n", InputSchema: schema}, {Name: longest, InputSchema: schema}}}
+	})
+	tools, err := s.Tools(t.Context())
+	require.NoError(t, err)
+	require.Len(t, tools, 1)
+	require.Equal(t, longest, tools[0].Name)
+}
+
 func TestEndlessToolPagesStop(t *testing.T) {
 	s := hostileSession(t, func(string) *sdk.ListToolsResult {
 		return &sdk.ListToolsResult{Tools: []*sdk.Tool{}, NextCursor: "again"}
