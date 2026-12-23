@@ -16,6 +16,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"unicode/utf8"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -444,6 +445,16 @@ func TestStreamErrors(t *testing.T) {
 	_, p = newFakeAPI(t, "", reply{fixture: "truncated.sse"})
 	_, err = p.Stream(context.Background(), llm.Request{Model: "gpt-5.2", Messages: []llm.Message{userText("Hi")}}, nil)
 	require.ErrorContains(t, err, "stream ended")
+}
+
+func TestErrorsStayShort(t *testing.T) {
+	// The message fills the error body, with characters that don't end at the cut
+	message := strings.Repeat("€", 100<<10)
+	_, p := newFakeAPI(t, "", reply{status: http.StatusBadRequest, body: `{"error":{"type":"invalid_request_error","message":"maximum context length exceeded ` + message + `"}}`})
+	_, err := p.Stream(context.Background(), llm.Request{Model: "gpt-5.2", Messages: []llm.Message{userText("Hi")}}, nil)
+	require.ErrorContains(t, err, "maximum context length exceeded €")
+	assert.Less(t, len(err.Error()), 2100)
+	assert.True(t, utf8.ValidString(err.Error()))
 }
 
 func TestStreamCutOffMidAnswerIsTransient(t *testing.T) {

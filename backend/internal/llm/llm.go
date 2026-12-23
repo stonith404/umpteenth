@@ -400,6 +400,9 @@ type APIError struct {
 	Err      error
 }
 
+// maxErrorChars caps the text of an API error, which is stored with runs and providers and listed many at a time
+const maxErrorChars = 2_000
+
 func (e *APIError) Error() string {
 	msg := fmt.Sprintf("%s API error (status %d", e.Provider, e.StatusCode)
 	if e.Type != "" {
@@ -408,6 +411,10 @@ func (e *APIError) Error() string {
 	msg += ")"
 	if e.Message != "" {
 		msg += ": " + e.Message
+	}
+	if len(msg) > maxErrorChars {
+		// The cut may split a character, which Postgres would refuse to store
+		msg = strings.ToValidUTF8(msg[:maxErrorChars], "") + " […]"
 	}
 	return msg
 }
