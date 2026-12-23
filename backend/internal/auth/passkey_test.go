@@ -318,6 +318,28 @@ func TestPasskeyAccountsSignUpThroughInviteLinks(t *testing.T) {
 	require.True(t, apperror.IsCode(err, apperror.CodeNotFound))
 }
 
+func TestEmailInvitesOnlyReachTheAddressTheyWereSentTo(t *testing.T) {
+	svc, ws := newPasskeyTestService(t, true)
+	owner, _, err := signUp(t, svc, newSoftAuthenticator(), SignUp{Name: "Owner"})
+	require.NoError(t, err)
+	_, err = ws.Invite(t.Context(), owner.WorkspaceID, owner.UserID, "mike@example.com", principal.RoleMember, time.Hour)
+	require.NoError(t, err)
+
+	// The first two are other mailboxes, whose addresses only look the same once they are lowercased
+	for email, invited := range map[string]bool{"m\u0130ke@example.com": false, "mi\u212Ae@example.com": false, "Mike@example.com": true} {
+		_, redirect, err := svc.signIn(t.Context(), identity{Issuer: "https://id.example.com", Subject: email, Email: email, EmailVerified: true}, "pocket-id", "/")
+		require.NoError(t, err)
+		require.Equal(t, invited, strings.HasPrefix(redirect, workspaces.InvitePath), email)
+	}
+
+	// The same goes for an address an instance admin gives an account, and for the one an invite is sent to
+	user, _, err := svc.CreatePasskeyUser(t.Context(), owner.UserID, "Mike", "mi\u212Ae@example.com", false)
+	require.NoError(t, err)
+	require.False(t, user.EmailVerified)
+	_, err = ws.Invite(t.Context(), owner.WorkspaceID, owner.UserID, "m\u0130ke@example.com", principal.RoleMember, time.Hour)
+	require.Error(t, err)
+}
+
 func TestSignInLinksLetNewAccountsAddPasskeys(t *testing.T) {
 	svc, _ := newPasskeyTestService(t, false)
 	admin, _, err := signUp(t, svc, newSoftAuthenticator(), SignUp{Name: "Admin"})

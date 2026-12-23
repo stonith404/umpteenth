@@ -519,7 +519,7 @@ func (s *Service) CreatePasskeyUser(ctx context.Context, createdBy, name, email 
 
 	// An instance admin typed in the address, which vouches for it like a sign-in provider does, so invites sent to it reach the account
 	user, err := s.queries.CreateLocalUser(ctx, authdb.CreateLocalUserParams{
-		ID: database.NewID(), Issuer: passkeyIssuer, Name: nonEmpty(name), Email: nonEmpty(email), EmailVerified: email != "", IsAdmin: admin, Now: database.Now(),
+		ID: database.NewID(), Issuer: passkeyIssuer, Name: nonEmpty(name), Email: nonEmpty(email), EmailVerified: email != "" && !workspaces.FoldsIntoAnotherAddress(email), IsAdmin: admin, Now: database.Now(),
 	})
 	if err != nil {
 		return authdb.User{}, SignInLink{}, fmt.Errorf("failed to create user: %w", err)

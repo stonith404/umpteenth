@@ -209,7 +209,7 @@ func (s *Service) UpsertUser(ctx context.Context, account identity) (authdb.User
 		Issuer:        account.Issuer,
 		Subject:       account.Subject,
 		Email:         nonEmpty(account.Email),
-		EmailVerified: account.EmailVerified,
+		EmailVerified: account.EmailVerified && !workspaces.FoldsIntoAnotherAddress(account.Email),
 		Name:          nonEmpty(account.Name),
 		Picture:       nonEmpty(safePictureURL(account.Picture)),
 		IsAdmin:       account.Admin,

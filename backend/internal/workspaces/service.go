@@ -468,9 +468,10 @@ func (m *Module) Invite(ctx context.Context, workspaceID, createdBy, email strin
 		return InviteResult{Token: token}, nil
 	}
 
+	folds := FoldsIntoAnotherAddress(email)
 	email = normalizeEmail(email)
 	parsed, err := mail.ParseAddress(email)
-	if err != nil || parsed.Address != email {
+	if err != nil || parsed.Address != email || folds {
 		return InviteResult{}, apperror.InvalidField("email", "invalid", "must be an email address")
 	}
 	members, err := m.queries.CountMembersWithEmail(ctx, workspacesdb.CountMembersWithEmailParams{WorkspaceID: workspaceID, Email: &email})
@@ -620,6 +621,11 @@ func (m *Module) DeclineInvite(ctx context.Context, token, userID string) error 
 		return err
 	}
 	return m.DeleteInvite(ctx, inv.WorkspaceID, inv.ID)
+}
+
+// FoldsIntoAnotherAddress reports whether lowercasing the address gives someone else's, since "İ" and the Kelvin sign are the only letters outside ASCII that become ASCII ones
+func FoldsIntoAnotherAddress(email string) bool {
+	return strings.ContainsAny(email, "\u0130\u212A")
 }
 
 // normalizeEmail makes addresses comparable, since providers and people differ in how they capitalize them
