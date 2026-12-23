@@ -23,7 +23,8 @@ Runs use `ghcr.io/stonith404/umpteenth-sandbox:latest`, a Debian trixie-slim ima
 
 To start from another image, set **Default image** under **Settings → General → Sandbox defaults** for the workspace, or **Base image** in a job's **Sandbox** card for that job alone.
 A custom image needs `bash` and an `amd64` or `arm64` build, because Umpteenth runs commands with `bash -lc` and ships its `ump` CLI for those two architectures.
-On Kubernetes, `/opt`, `/usr/local/bin`, `/etc/ssh/ssh_config.d`, `/run/ump`, `/workspace` and `/ump` in the image, and the folders above them, can't be links, or the run fails with an error that names the link, such as `the image has a link or a file at /usr/local/bin`.
+On Kubernetes, and with Docker in a job that uses a folder, `/usr/local/bin`, `/etc/ssh/ssh_config.d`, `/run/ump`, `/workspace` and `/ump` in the image, and the folders above them, can't be links, or the run fails with an error that names the link, such as `the image has a link or a file at /usr/local/bin`.
+On Kubernetes, the same goes for `/opt`.
 The image also has to be public there, unless it is the instance's `sandbox.image`: Umpteenth looks it up in its registry without credentials before each run and starts the version the tag points at.
 Umpteenth pulls an image only if the Docker host lacks it, so after you push a new version under the same tag, run `docker pull` on the host.
 A job can name any image on the Docker host this way, except another job's, so keep private images off the host if you don't trust everyone who writes jobs.

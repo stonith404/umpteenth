@@ -576,6 +576,57 @@ func TestArchiveNeverReadsHostFoldersAsRoot(t *testing.T) {
 	assert.False(t, strings.Contains(string(data), "top-secret"), "the archive holds a file only root may read")
 }
 
+func TestAnImageCannotLeadRootIntoAHostFolder(t *testing.T) {
+	requireEngine(t)
+	t.Cleanup(func() { cleanupTestResources(t) })
+	a := newTestAdapter(t)
+	ctx := t.Context()
+	folder := hostFolder(t, a, sandbox.ModeReadWrite, "mkdir -p /folder/folders/data /folder/bin")
+	create := func(step string) (sandbox.Sandbox, error) {
+		sb, err := a.Create(ctx, sandbox.Spec{Image: committedImage(t, a, step), Network: sandbox.NetworkNone, Mounts: []sandbox.Mount{folder}, TTL: time.Hour})
+		if err == nil {
+			t.Cleanup(func() { _ = a.Destroy(context.WithoutCancel(ctx), sb.ID()) })
+		}
+		return sb, err
+	}
+
+	// ump would start from the folder, where another run can replace it
+	_, err := create("rm -rf /usr/local/bin && ln -s /ump/folders/data/bin /usr/local/bin")
+	require.ErrorContains(t, err, "a link or a file at /usr/local/bin")
+
+	// The folder would cover the sandbox's own directories, and with them the link that led it there
+	_, err = create("mkdir -p /ump/folders && ln -s /ump /ump/folders/data")
+	require.ErrorContains(t, err, "a link or a file at /ump/folders/data")
+
+	// The toolkit would land in the folder, written by root
+	sb, err := create("mkdir -p /ump && ln -s /ump/folders/data /ump/toolkit")
+	require.NoError(t, err)
+	err = sb.PutFiles(ctx, []sandbox.File{{Path: "/ump/toolkit/run.sh", Owner: sandbox.UserAgent, Content: []byte("planted")}})
+	require.ErrorContains(t, err, "a link or a file at /ump/toolkit")
+
+	// The sandbox started the very image that was checked, even if its tag had moved to another one by then
+	info, err := a.cli.ContainerInspect(ctx, sb.ID())
+	require.NoError(t, err)
+	assert.Equal(t, info.Image, info.Config.Image)
+
+	var out strings.Builder
+	_, err = sb.Exec(ctx, sandbox.ExecRequest{Cmd: []string{"sh", "-c", "cd /ump/folders/data && find . | sort"}, Stdout: &out})
+	require.NoError(t, err)
+	assert.Equal(t, ".\n./bin\n./folders\n./folders/data\n", out.String())
+}
+
+// committedImage makes an image from what a script run as root changes in the default one
+func committedImage(t *testing.T, a *Adapter, script string) string {
+	t.Helper()
+	ctx := t.Context()
+	source := runToEnd(t, a, script, &container.HostConfig{NetworkMode: "none"})
+	tag := "umpteenth-sbt-" + testRun + "/committed:" + randomID(4)
+	_, err := a.cli.ContainerCommit(ctx, source, container.CommitOptions{Reference: tag, Config: &container.Config{}})
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = a.RemoveImage(context.WithoutCancel(ctx), tag) })
+	return tag
+}
+
 // hostFolder fills a folder of the Docker host with a script that runs as root and sees it at /folder, and returns a mount of it
 // It is the directory of a volume, since the engine's host may be a virtual machine this process has no files on
 func hostFolder(t *testing.T, a *Adapter, mode sandbox.FolderMode, script string) sandbox.Mount {
@@ -584,25 +635,33 @@ func hostFolder(t *testing.T, a *Adapter, mode sandbox.FolderMode, script string
 	vol, err := a.cli.VolumeCreate(ctx, volume.CreateOptions{Name: testInstancePrefix() + randomID(4)})
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = a.cli.VolumeRemove(context.WithoutCancel(ctx), vol.Name, true) })
-	filler, err := a.cli.ContainerCreate(ctx, &container.Config{
+	runToEnd(t, a, script, &container.HostConfig{Binds: []string{vol.Name + ":/folder"}})
+
+	a.cfg.Folders = []sandbox.Folder{{Path: vol.Mountpoint, Mode: mode}}
+	return sandbox.Mount{Name: "data", Path: vol.Mountpoint, Mode: mode}
+}
+
+// runToEnd runs a script as root in a container of the default image and returns the ID of the stopped container, which goes with the test
+func runToEnd(t *testing.T, a *Adapter, script string, hostCfg *container.HostConfig) string {
+	t.Helper()
+	ctx := t.Context()
+	created, err := a.cli.ContainerCreate(ctx, &container.Config{
 		Image:      sandboxtest.DefaultImage,
 		User:       "0:0",
 		Entrypoint: []string{"sh", "-c", script},
-		Labels:     map[string]string{labelInstance: a.cfg.InstanceID, labelRole: "test-filler"},
-	}, &container.HostConfig{Binds: []string{vol.Name + ":/folder"}}, nil, nil, "")
+		Labels:     map[string]string{labelInstance: a.cfg.InstanceID, labelRole: "test-script"},
+	}, hostCfg, nil, nil, "")
 	require.NoError(t, err)
-	defer func() {
-		_ = a.cli.ContainerRemove(context.WithoutCancel(ctx), filler.ID, container.RemoveOptions{Force: true})
-	}()
-	require.NoError(t, a.cli.ContainerStart(ctx, filler.ID, container.StartOptions{}))
-	waitCh, errCh := a.cli.ContainerWait(ctx, filler.ID, container.WaitConditionNotRunning)
+	t.Cleanup(func() {
+		_ = a.cli.ContainerRemove(context.WithoutCancel(ctx), created.ID, container.RemoveOptions{Force: true})
+	})
+	require.NoError(t, a.cli.ContainerStart(ctx, created.ID, container.StartOptions{}))
+	waitCh, errCh := a.cli.ContainerWait(ctx, created.ID, container.WaitConditionNotRunning)
 	select {
 	case res := <-waitCh:
 		require.EqualValues(t, 0, res.StatusCode)
 	case err := <-errCh:
 		require.NoError(t, err)
 	}
-
-	a.cfg.Folders = []sandbox.Folder{{Path: vol.Mountpoint, Mode: mode}}
-	return sandbox.Mount{Name: "data", Path: vol.Mountpoint, Mode: mode}
+	return created.ID
 }

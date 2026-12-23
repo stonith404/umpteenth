@@ -5,6 +5,7 @@ import (
 	"bytes"
 	"context"
 	"fmt"
+	"path"
 	"slices"
 	"strconv"
 	"strings"
@@ -101,6 +102,9 @@ func (a *Adapter) Create(ctx context.Context, spec sandbox.Spec) (sandbox.Sandbo
 		imageLabels = image.Config.Labels
 	}
 	cfg, hostCfg := a.containerConfig(spec, runNet, imageLabels)
+
+	// Everything about the image is checked and started by its ID, since its tag can move to another image in between
+	cfg.Image = image.ID
 	for attempt := 0; ; attempt++ {
 		if err := a.ensureShared(ctx, unrestricted, attempt > 0); err != nil {
 			return nil, err
@@ -151,6 +155,11 @@ func (a *Adapter) startContainer(ctx context.Context, spec sandbox.Spec, runNet 
 		hostCfg = &withHost
 	}
 
+	if len(spec.Mounts) > 0 {
+		if err := a.checkMountPaths(ctx, spec, cfg); err != nil {
+			return "", err
+		}
+	}
 	created, err := a.cli.ContainerCreate(ctx, cfg, hostCfg, nil, nil, runNet)
 	if err != nil {
 		return "", fmt.Errorf("failed to create the sandbox container: %w", err)
@@ -179,6 +188,37 @@ func (a *Adapter) startContainer(ctx context.Context, spec sandbox.Spec, runNet 
 	}
 	ok = true
 	return created.ID, nil
+}
+
+// checkMountPaths refuses an image with a link on the way to a folder's mount point or to what the engine copies in as root
+// A link could lead ump into a host folder, where another run replaces it before it starts as root, or a folder over the sandbox's own directories
+// It looks at a container without the folders that never starts, since a mounted folder can cover the link that led it there
+func (a *Adapter) checkMountPaths(ctx context.Context, spec sandbox.Spec, cfg *container.Config) error {
+	bare, err := a.cli.ContainerCreate(ctx, cfg, &container.HostConfig{NetworkMode: "none"}, nil, nil, "")
+	if err != nil {
+		return fmt.Errorf("failed to create a container to check the image: %w", err)
+	}
+	defer func() {
+		_ = a.cli.ContainerRemove(context.WithoutCancel(ctx), bare.ID, container.RemoveOptions{Force: true, RemoveVolumes: true})
+	}()
+
+	dirs := []string{sandbox.WorkspaceDir, runDir, path.Dir(sandbox.UmpBinary), path.Dir(sandbox.SSHConfigPath)}
+	for _, m := range spec.Mounts {
+		dirs = append(dirs, sandbox.MountDir+"/"+m.Name)
+	}
+	sb := &containerSandbox{a: a, id: bare.ID}
+	for _, dir := range dirs {
+		for _, p := range append(ancestors(dir), dir) {
+			found, err := sb.dirExists(ctx, p)
+			if err != nil {
+				return err
+			}
+			if !found {
+				break
+			}
+		}
+	}
+	return nil
 }
 
 // isMissingDependency recognizes a network or relay container that vanished while a sandbox was being wired up
@@ -268,7 +308,6 @@ func (a *Adapter) containerConfig(spec sandbox.Spec, runNet string, imageLabels 
 	}
 
 	cfg := &container.Config{
-		Image:       a.imageRef(spec.Image),
 		Entrypoint:  entrypoint,
 		Healthcheck: &container.HealthConfig{Test: []string{"NONE"}},
 		// Init runs as root so it can reap every user's processes; commands pick their uid per exec

@@ -51,7 +51,7 @@ func (s *containerSandbox) PutFiles(ctx context.Context, files []sandbox.File) e
 				continue
 			}
 			if !missing {
-				found, err := s.pathExists(ctx, dir)
+				found, err := s.dirExists(ctx, dir)
 				if err != nil {
 					return err
 				}
@@ -177,17 +177,21 @@ func (s *containerSandbox) open(ctx context.Context, p string) (io.ReadCloser, c
 	return nil, container.PathStat{}, fmt.Errorf("too many levels of symbolic links: %s", p)
 }
 
-// pathExists reports whether a path exists in the sandbox
-func (s *containerSandbox) pathExists(ctx context.Context, p string) (bool, error) {
-	_, err := s.a.cli.ContainerStatPath(ctx, s.id, p)
-	if err == nil {
-		return true, nil
+// dirExists reports whether a directory exists in the sandbox, and refuses a link or a file in its place
+// The engine writes files as root and follows such a link, so an image could lead them into a host folder
+func (s *containerSandbox) dirExists(ctx context.Context, p string) (bool, error) {
+	stat, err := s.a.cli.ContainerStatPath(ctx, s.id, p)
+	if err != nil {
+		err = s.translatePath(ctx, p, err)
+		if errors.Is(err, fs.ErrNotExist) {
+			return false, nil
+		}
+		return false, err
 	}
-	err = s.translatePath(ctx, p, err)
-	if errors.Is(err, fs.ErrNotExist) {
-		return false, nil
+	if !stat.Mode.IsDir() {
+		return false, fmt.Errorf("the image has a link or a file at %s, which has to be a plain directory", p)
 	}
-	return false, err
+	return true, nil
 }
 
 // translatePath tells a missing path apart from a missing container, which the archive API both report as not found
