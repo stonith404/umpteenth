@@ -566,6 +566,20 @@ func TestRedactorCatchesJSONEscapedSecrets(t *testing.T) {
 	require.Contains(t, out, "[secret $API_KEY]")
 }
 
+func TestRedactorLeavesItsOwnMarkersAlone(t *testing.T) {
+	// Each secret's name repeats the value of the next one, so replacing them one after another would double the text every time
+	redact := newRedactor(map[string]string{
+		"BBBBBBBB_BBBBBBBB": "AAAAAAAAAAA",
+		"CCCCCCC_CCCCCCC":   "BBBBBBBB",
+	})
+	assert.Equal(t, "[secret $BBBBBBBB_BBBBBBBB] [secret $CCCCCCC_CCCCCCC]", redact("AAAAAAAAAAA BBBBBBBB"))
+}
+
+func TestRedactorPrefersTheLongerOfTwoOverlappingSecrets(t *testing.T) {
+	redact := newRedactor(map[string]string{"DB_USER": "svc-reports", "DB_PASSWORD": "reports-9fK2xQ7LmZ4pTt"})
+	assert.Equal(t, "postgres://svc-[secret $DB_PASSWORD]@db", redact("postgres://svc-reports-9fK2xQ7LmZ4pTt@db"))
+}
+
 func TestGraduationIsJudgedOnTheLatestRuns(t *testing.T) {
 	ctx := t.Context()
 	db := testutil.NewDatabaseForTest(t)

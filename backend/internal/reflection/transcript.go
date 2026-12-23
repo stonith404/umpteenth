@@ -6,6 +6,7 @@ import (
 	"path"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 
 	"github.com/stonith404/umpteenth/backend/internal/agent"
@@ -263,11 +264,19 @@ func newRedactor(env map[string]string) func(string) string {
 	}
 	// Longer values go first, so a secret that contains another is replaced as a whole
 	slices.SortFunc(secrets, func(a, b secret) int { return len(b.value) - len(a.value) })
+
+	// Values are first replaced by placeholders shorter than any secret, since a secret whose value appears in the marker of another would otherwise multiply the text with every replacement
+	placeholder := func(i int) string { return "\x00" + strconv.Itoa(i) + "\x00" }
+	markers := make([]string, 0, 2*len(secrets))
+	for i, sec := range secrets {
+		markers = append(markers, placeholder(i), "[secret $"+sec.name+"]")
+	}
+	mark := strings.NewReplacer(markers...)
 	return func(s string) string {
-		for _, sec := range secrets {
-			s = strings.ReplaceAll(s, sec.value, "[secret $"+sec.name+"]")
+		for i, sec := range secrets {
+			s = strings.ReplaceAll(s, sec.value, placeholder(i))
 		}
-		return s
+		return mark.Replace(s)
 	}
 }
 
