@@ -11,6 +11,7 @@ import (
 	"net/http/httptest"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/italypaleale/francis/host/local"
@@ -218,6 +219,23 @@ func TestMCPCreatesAndReadsAJob(t *testing.T) {
 	require.NoError(t, s.db.QueryRowContext(t.Context(), "SELECT workspace_id, created_by FROM jobs WHERE id = $1", job.ID).Scan(&workspaceID, &createdBy))
 	assert.Equal(t, s.workspaceID, workspaceID)
 	assert.Nil(t, createdBy, "tokens create jobs without a user, like the REST API does")
+}
+
+func TestManyMCPCallsAtOnceDontHoldEachOtherUp(t *testing.T) {
+	s := newMCPTestServer(t)
+	session := s.connect(t)
+
+	// Each call takes one of the person's places for requests, so calls whose REST request took a second one would soon all wait for each other
+	var wg sync.WaitGroup
+	for range 200 {
+		wg.Go(func() {
+			res, err := session.CallTool(t.Context(), &mcp.CallToolParams{Name: "list_jobs", Arguments: map[string]any{}})
+			if assert.NoError(t, err) {
+				assert.False(t, res.IsError)
+			}
+		})
+	}
+	wg.Wait()
 }
 
 func TestMCPSearchesTheDocsOfThisRelease(t *testing.T) {

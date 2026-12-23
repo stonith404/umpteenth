@@ -73,8 +73,9 @@ func Describe(op huma.Operation, description string) huma.Operation {
 }
 
 // Register adds an operation with middlewares, keeping module route tables compact
+// Streams are registered without it, since they stay open and have their own limit per person
 func Register[I, O any](api huma.API, op huma.Operation, mws huma.Middlewares, handler func(context.Context, *I) (*O, error)) {
-	op.Middlewares = append(op.Middlewares, mws...)
+	op.Middlewares = append(append(op.Middlewares, mws...), countRequests)
 	huma.Register(api, op, func(ctx context.Context, input *I) (*O, error) {
 		out, err := handler(ctx, input)
 		if err != nil {

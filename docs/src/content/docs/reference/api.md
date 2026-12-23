@@ -51,7 +51,7 @@ Error answers share one JSON shape:
 | `forbidden` | 403 | Your role doesn't allow the route, or a token called a route that needs a signed-in session |
 | `not_found` | 404 | The job, run or other resource doesn't exist |
 | `conflict` | 409 | The action doesn't fit the current state, such as cancelling a finished run |
-| `rate_limited` | 429 | Too many webhook, login, job compile or MCP server test calls, waiting runs or open event streams; retry after the seconds in the `Retry-After` header if the answer has one |
+| `rate_limited` | 429 | Too many webhook, login, job compile or MCP server test calls, waiting runs, unfinished requests or open event streams; retry after the seconds in the `Retry-After` header if the answer has one |
 
 Every answer carries an `X-Request-ID` header, and error bodies repeat it as `requestId`.
 Search the server log for that ID to find the failed call.

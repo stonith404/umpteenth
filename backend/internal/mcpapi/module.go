@@ -18,6 +18,7 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/oauthex"
 
 	"github.com/stonith404/umpteenth/backend/internal/common"
+	"github.com/stonith404/umpteenth/backend/internal/httpserver"
 	"github.com/stonith404/umpteenth/backend/internal/principal"
 )
 
@@ -101,7 +102,7 @@ func (m *Module) RegisterRoutes(mux *http.ServeMux, api huma.API, handler http.H
 	}
 
 	// The pattern has no method, so the SDK answers anything but POST itself
-	mux.Handle(Path, auth.RequireBearerToken(m.verifyToken, opts)(refuseBatches(mcpHandler)))
+	mux.Handle(Path, auth.RequireBearerToken(m.verifyToken, opts)(countRequests(refuseBatches(mcpHandler))))
 	return nil
 }
 
@@ -122,6 +123,20 @@ func refuseBatches(next http.Handler) http.Handler {
 			io.Closer
 		}{io.MultiReader(&start, body), body}
 		next.ServeHTTP(w, r)
+	})
+}
+
+// countRequests limits the MCP requests a person has in flight together with their REST requests, since an answer to a slow client takes memory here too
+func countRequests(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		c, _ := auth.TokenInfoFromContext(r.Context()).Extra[callerKey].(caller)
+		ctx, release, err := httpserver.CountRequest(principal.WithPrincipal(r.Context(), c.principal))
+		if err != nil {
+			httpserver.WriteHTTPError(w, r, err)
+			return
+		}
+		defer release()
+		next.ServeHTTP(w, r.WithContext(ctx))
 	})
 }
 
