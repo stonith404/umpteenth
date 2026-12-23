@@ -28,8 +28,10 @@ const (
 	heartbeatInterval  = 15 * time.Second
 	maxArtifactsBytes  = 50 << 20
 	maxCandidatesBytes = 1 << 20
-	defaultCmdTimeout  = 120 * time.Second
-	maxCmdTimeout      = 600 * time.Second
+	// maxCollectedEntries bounds the files and folders kept of a sandbox directory, since empty ones take up no room in the size limits but still a place in the storage each
+	maxCollectedEntries = 1000
+	defaultCmdTimeout   = 120 * time.Second
+	maxCmdTimeout       = 600 * time.Second
 	// collectTimeout bounds collecting a finished run's files, since the run keeps heartbeating meanwhile and a hung sandbox must not hold it open forever
 	collectTimeout = 2 * time.Minute
 )
@@ -608,6 +610,7 @@ func (r *Runner) collectDir(ctx context.Context, sb sandbox.Sandbox, dir, prefix
 
 	tr := tar.NewReader(archive)
 	var collected []string
+	entries := 0
 	for {
 		hdr, err := tr.Next()
 		if errors.Is(err, io.EOF) {
@@ -615,6 +618,16 @@ func (r *Runner) collectDir(ctx context.Context, sb sandbox.Sandbox, dir, prefix
 		}
 		if err != nil {
 			return collected, err
+		}
+
+		// Entry names are relative to the directory, and cleaning them keeps every stored name under the prefix
+		name := strings.TrimPrefix(path.Clean("/"+hdr.Name), "/")
+		if name == ".keep" || name == "" {
+			continue
+		}
+		entries++
+		if entries > maxCollectedEntries {
+			return collected, fmt.Errorf("%w: only %d files and folders are kept", sandbox.ErrOutputTooLarge, maxCollectedEntries)
 		}
 		if hdr.Typeflag != tar.TypeReg {
 			continue
@@ -626,11 +639,6 @@ func (r *Runner) collectDir(ctx context.Context, sb sandbox.Sandbox, dir, prefix
 		}
 		limit -= hdr.Size
 
-		// Entry names are relative to the directory, and cleaning them keeps every stored name under the prefix
-		name := strings.TrimPrefix(path.Clean("/"+hdr.Name), "/")
-		if name == ".keep" || name == "" {
-			continue
-		}
 		err = r.d.Storage.Save(ctx, prefix+name, tr)
 		if err != nil {
 			return collected, fmt.Errorf("failed to store %s: %w", name, err)

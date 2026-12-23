@@ -191,7 +191,7 @@ A refusal ends the command with exit code `1` and an error such as `the egress p
 |---|---|
 | `/workspace` | The working directory of the agent's commands and the job's scripts |
 | `/ump/input.json` | The run's input: a webhook body, the input of **Run now** or the API, or `{}` |
-| `/ump/outputs/` | Files Umpteenth collects as the run's artifacts when the run ends, up to 50 MiB in total |
+| `/ump/outputs/` | Files Umpteenth collects as the run's artifacts when the run ends, up to 1,000 files and folders and 50 MiB in total |
 | `/ump/PLAYBOOK.md` | The job's current playbook as Markdown |
 | `/ump/toolkit/<name>` | The playbook's toolkit scripts, which take their arguments as `--name value` flags |
 | `/ump/main` | The main script of a graduated job |

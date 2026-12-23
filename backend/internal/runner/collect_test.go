@@ -68,3 +68,24 @@ func TestCollectingAnArchiveThatUnpacksBeyondTheLimitFails(t *testing.T) {
 	require.ErrorIs(t, err, sandbox.ErrOutputTooLarge)
 	require.Empty(t, collected)
 }
+
+func TestCollectingStopsAtTooManyEntries(t *testing.T) {
+	store := storage.NewDatabaseStorage(testutil.NewDatabaseForTest(t))
+	r := &Runner{d: Deps{Storage: store}}
+
+	// Empty files and folders take up nothing of the size limit
+	var archive bytes.Buffer
+	tw := tar.NewWriter(&archive)
+	require.NoError(t, tw.WriteHeader(&tar.Header{Typeflag: tar.TypeDir, Name: "folder"}))
+	for i := range maxCollectedEntries {
+		require.NoError(t, tw.WriteHeader(&tar.Header{Typeflag: tar.TypeReg, Name: fmt.Sprintf("folder/%d", i)}))
+	}
+	require.NoError(t, tw.Close())
+
+	collected, err := r.collectDir(t.Context(), archiveSandbox{archive: archive.Bytes()}, "/ump/outputs", "runs/a/", maxArtifactsBytes)
+	require.ErrorIs(t, err, sandbox.ErrOutputTooLarge)
+	require.Len(t, collected, maxCollectedEntries-1)
+	stored, err := store.List(t.Context(), "runs/a")
+	require.NoError(t, err)
+	require.Len(t, stored, maxCollectedEntries-1)
+}

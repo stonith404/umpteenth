@@ -181,7 +181,7 @@ The run's timeline and the agent's model receive whatever a command prints, so `
 |---|---|
 | `/workspace` | The working directory of the agent's commands and the playbook's scripts |
 | `/ump/input.json` | The run's input: a webhook body, the **Input** of **Run now** or the API, or `{}` |
-| `/ump/outputs/` | Files to keep, which Umpteenth collects as the run's artifacts, up to 50 MiB, even from a failed run |
+| `/ump/outputs/` | Files to keep, which Umpteenth collects as the run's artifacts, up to 1,000 files and folders and 50 MiB, even from a failed run |
 | `/ump/PLAYBOOK.md` | The job's current playbook as Markdown |
 | `/ump/skills/<name>/` | The job's [skills](../skills/), owned by root |
 | `/ump/folders/<name>/` | A folder outside the sandbox that an instance admin granted to the job, read-only or read-write ([Host folders](./#host-folders)) |
