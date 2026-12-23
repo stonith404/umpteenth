@@ -43,3 +43,31 @@ func TestGuardedPullRejectsPrivateTokenRealmWithoutEnginePull(t *testing.T) {
 	require.Contains(t, fmt.Sprint(err), "127.0.0.2")
 	require.Zero(t, enginePulls.Load())
 }
+
+// The registry client reads manifests and configs into memory, and a gzip-encoded one takes next to nothing to send
+func TestGuardedPullRefusesOversizedMetadata(t *testing.T) {
+	config := func(size int) string {
+		return fmt.Sprintf(`{"schemaVersion":2,"mediaType":"application/vnd.oci.image.manifest.v1+json","config":{"mediaType":"application/vnd.oci.image.config.v1+json","size":%d,"digest":"sha256:%s"},"layers":[]}`, size, strings.Repeat("a", 64))
+	}
+	for name, manifest := range map[string]string{
+		"manifest":                  config(1) + strings.Repeat(" ", 2<<20),
+		"manifest of empty layers":  strings.Replace(config(1), "[]", "[{}"+strings.Repeat(",{}", 1<<14)+"]", 1),
+		"config":                    config(8 << 30),
+		"config of undeclared size": config(-1),
+	} {
+		t.Run(name, func(t *testing.T) {
+			registry := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if strings.Contains(r.URL.Path, "/blobs/") {
+					_, _ = w.Write(make([]byte, 2<<20))
+					return
+				}
+				w.Header().Set("Content-Type", "application/vnd.oci.image.manifest.v1+json")
+				_, _ = w.Write([]byte(manifest))
+			}))
+			t.Cleanup(registry.Close)
+			a := &Adapter{log: slog.New(slog.DiscardHandler), cfg: Config{RegistryTransport: http.DefaultTransport}}
+			err := a.pullPlatform(t.Context(), strings.TrimPrefix(registry.URL, "http://")+"/image:1", "linux/amd64")
+			require.ErrorIs(t, err, egress.ErrResponseTooLarge)
+		})
+	}
+}

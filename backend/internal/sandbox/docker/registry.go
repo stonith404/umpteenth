@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"fmt"
 	"io"
+	"net/http"
 	"slices"
 	"strings"
 
@@ -14,6 +15,8 @@ import (
 	"github.com/google/go-containerregistry/pkg/v1/mutate"
 	"github.com/google/go-containerregistry/pkg/v1/remote"
 	"github.com/google/go-containerregistry/pkg/v1/tarball"
+
+	"github.com/stonith404/umpteenth/backend/internal/sandbox"
 )
 
 // sourceRef is the local tag of an image imported by digest, which Docker load can't record, or for a build, which must not move the tag sandboxes start from
@@ -27,7 +30,8 @@ func (a *Adapter) pullGuarded(ctx context.Context, ref, platform, local string) 
 	if err != nil {
 		return err
 	}
-	opts := []remote.Option{remote.WithContext(ctx), remote.WithAuth(authn.Anonymous), remote.WithTransport(a.cfg.RegistryTransport)}
+	transport := &struct{ http.RoundTripper }{sandbox.LimitRegistryMetadata(a.cfg.RegistryTransport)}
+	opts := []remote.Option{remote.WithContext(ctx), remote.WithAuth(authn.Anonymous), remote.WithTransport(transport)}
 	// Pick the engine's platform rather than the server's, which may run on a different machine
 	if platform == "" {
 		info, err := a.cli.Info(ctx)
@@ -65,6 +69,9 @@ func (a *Adapter) pullGuarded(ctx context.Context, ref, platform, local string) 
 	if err != nil {
 		return err
 	}
+
+	// Only layers are left to download, which are streamed and can be of any size
+	transport.RoundTripper = a.cfg.RegistryTransport
 
 	// A digest names fixed content, so an image that was imported before isn't downloaded again
 	// Platforms share the digest of a multi-platform image, so the import must also be the one for this platform

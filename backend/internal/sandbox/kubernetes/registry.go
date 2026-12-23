@@ -73,7 +73,7 @@ func (a *Adapter) remoteOptions(ctx context.Context, ref name.Reference) []remot
 	}
 	opts := []remote.Option{remote.WithContext(ctx), remote.WithAuth(auth), remote.WithUserAgent("umpteenth")}
 	if !a.inRegistry(ref) && a.cfg.RegistryTransport != nil {
-		opts = append(opts, remote.WithTransport(a.cfg.RegistryTransport))
+		opts = append(opts, remote.WithTransport(sandbox.LimitRegistryMetadata(a.cfg.RegistryTransport)))
 	}
 	return opts
 }

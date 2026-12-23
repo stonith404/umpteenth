@@ -2,10 +2,31 @@ package sandbox
 
 import (
 	"fmt"
+	"net/http"
 	"strings"
 
 	"github.com/distribution/reference"
+
+	"github.com/stonith404/umpteenth/backend/internal/egress"
 )
+
+// LimitRegistryMetadata caps the manifests, configs and errors read through base, which the registry client decodes in memory at whatever size the registry of an untrusted image makes them
+func LimitRegistryMetadata(base http.RoundTripper) http.RoundTripper {
+	return metadataTransport{egress.LimitResponses(base, 1<<20, 64<<10)}
+}
+
+type metadataTransport struct{ base http.RoundTripper }
+
+func (t metadataTransport) RoundTrip(req *http.Request) (*http.Response, error) {
+	resp, err := t.base.RoundTrip(req)
+	if err != nil {
+		return nil, err
+	}
+
+	// Even 1 MiB of empty layer entries takes 300 MiB once decoded, while real images have a few thousand values at most
+	resp.Body = egress.LimitValues(resp.Body, 1<<14, false)
+	return resp, nil
+}
 
 // InRegistry matches a repository boundary so credentials never authorize sibling repositories on the same host
 func InRegistry(ref, repository string) bool {
