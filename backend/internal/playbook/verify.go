@@ -8,6 +8,8 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+
+	"github.com/stonith404/umpteenth/backend/internal/agent"
 )
 
 // Verify is how a scripted run proves it did the job
@@ -35,6 +37,22 @@ func ParseVerify(raw json.RawMessage) (Verify, error) {
 		if _, err := ParseCheck(c); err != nil {
 			return v, err
 		}
+	}
+	return v, nil
+}
+
+// parseNewVerify reads a verify value that is about to be saved, which may only hold so many checks since every scripted run evaluates and records each one
+// Runs use ParseVerify instead, so a playbook saved before there was a limit keeps working
+func parseNewVerify(raw json.RawMessage) (Verify, error) {
+	v, err := ParseVerify(raw)
+	if err != nil {
+		return v, err
+	}
+	if len(v.Checks) > maxChecks {
+		return v, fmt.Errorf("verify has %d checks, keep it to %d", len(v.Checks), maxChecks)
+	}
+	if len(v.Varies) > maxChecks {
+		return v, fmt.Errorf("verify names %d varying outputs, keep it to %d", len(v.Varies), maxChecks)
 	}
 	return v, nil
 }
@@ -127,13 +145,16 @@ func (c Check) Eval(in CheckInput) (bool, string) {
 			return true, ""
 		}
 		ok, err := compareJSON(got, c.op, c.value)
+		if err == nil && ok {
+			return true, ""
+		}
+
+		// Every failed check is kept with its detail, so a large output isn't copied into each of them
+		shown, _ := agent.Truncate(string(got), 200, 0)
 		if err != nil {
-			return false, fmt.Sprintf("output %s is %s: %v", c.key, got, err)
+			return false, fmt.Sprintf("output %s is %s: %v", c.key, shown, err)
 		}
-		if !ok {
-			return false, fmt.Sprintf("output %s is %s", c.key, got)
-		}
-		return true, ""
+		return false, fmt.Sprintf("output %s is %s", c.key, shown)
 	case checkFile:
 		if in.FileExists != nil && in.FileExists(c.key) {
 			return true, ""

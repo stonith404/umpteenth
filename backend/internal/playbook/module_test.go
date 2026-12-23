@@ -4,6 +4,7 @@ package playbook_test
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"path/filepath"
 	"slices"
@@ -45,6 +46,15 @@ func TestContentValidateRejectsUnsafeAndDuplicateNames(t *testing.T) {
 	require.ErrorAs(t, err, &appErr)
 
 	require.NoError(t, playbook.Content{Toolkit: []playbook.Script{{Name: "a.sh"}, {Name: "b.sh"}}}.Validate())
+}
+
+func TestContentValidateLimitsTheChecks(t *testing.T) {
+	verify := func(n int) json.RawMessage {
+		raw, _ := json.Marshal(playbook.Verify{Checks: slices.Repeat([]string{"exit_code == 0"}, n)})
+		return raw
+	}
+	require.NoError(t, playbook.Content{Verify: verify(20)}.Validate())
+	require.ErrorContains(t, playbook.Content{Verify: verify(21)}.Validate(), "21 checks")
 }
 
 type failingImages struct{ calls int }

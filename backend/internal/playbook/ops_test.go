@@ -407,6 +407,16 @@ func TestChecks(t *testing.T) {
 	ok, detail := check.Eval(in)
 	assert.False(t, ok)
 	assert.Contains(t, detail, "compares numbers only")
+
+	// The detail of a failed check only quotes the start of a large output, since every failed check keeps its own copy
+	in.Outputs["name"] = json.RawMessage(`"` + strings.Repeat("x", 1<<20) + `"`)
+	for _, src := range []string{"output.name > 2", "output.name == 2"} {
+		check, err = playbook.ParseCheck(src)
+		require.NoError(t, err)
+		_, detail = check.Eval(in)
+		assert.Less(t, len(detail), 400, src)
+	}
+
 	for _, bad := range []string{"output.count > three", "file /etc/passwd exists", "exit_code = 0", "rm -rf /"} {
 		_, err := playbook.ParseCheck(bad)
 		assert.Error(t, err, bad)

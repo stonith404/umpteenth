@@ -138,6 +138,7 @@ The verify checks of a digest job that must find at least one item and write a M
 ```
 
 A check takes one of five forms: `exit_code == 0`, `output.<name> exists`, `output.<name> <op> <JSON value>` with `==`, `!=`, `>`, `>=`, `<` or `<=`, `file <path> exists` for a path under `/ump/outputs/` or `/workspace/`, and `stdout contains "<text>"`.
+Verify takes at most 20 checks.
 `varies` names outputs that differ between two runs moments apart, like the timestamp `fetched_at`, so a shadow run leaves them out of its comparison.
 
 A scripted run that passes costs only the `ump llm` calls its main script makes, plus one **Utility** call if verify sets `"llm": true`.

@@ -93,7 +93,7 @@ func ValidScriptName(name string) bool {
 
 // Validate rejects content that would be unsafe to inject into a sandbox, that a scripted run couldn't check, or whose learnings can't be told apart
 func (c Content) Validate() error {
-	if _, err := ParseVerify(c.Verify); err != nil {
+	if _, err := parseNewVerify(c.Verify); err != nil {
 		return apperror.InvalidField("content.verify", "invalid", err.Error())
 	}
 	seen := make(map[string]bool, len(c.Toolkit))

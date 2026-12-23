@@ -494,15 +494,9 @@ func (c *Content) setVerify(op Op) (string, []string, error) {
 		c.Verify = nil
 		return "verify", nil, nil
 	}
-	v, err := ParseVerify(json.RawMessage(raw))
+	v, err := parseNewVerify(json.RawMessage(raw))
 	if err != nil {
 		return "verify", nil, err
-	}
-	if len(v.Checks) > maxChecks {
-		return "verify", nil, fmt.Errorf("verify has %d checks, keep it to %d", len(v.Checks), maxChecks)
-	}
-	if len(v.Varies) > maxChecks {
-		return "verify", nil, fmt.Errorf("verify names %d varying outputs, keep it to %d", len(v.Varies), maxChecks)
 	}
 	if slices.ContainsFunc(v.Varies, func(name string) bool { return strings.TrimSpace(name) == "" }) {
 		return "verify", nil, fmt.Errorf("varies must name outputs, not empty strings")
