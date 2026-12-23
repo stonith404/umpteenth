@@ -216,14 +216,16 @@ Give that credential access only to `sandbox.registry.repository`, since build c
 Without a registry, runs of a job with a Dockerfile fail with `the active sandbox adapter cannot build job images`.
 
 The chart runs a rootless BuildKit daemon in the sandbox namespace to build the images.
-Build steps run in separate process namespaces, and each workspace has its own namespace for mutable build caches.
+Build steps run in separate process namespaces but can reach the daemon's API, and with it the logs and caches of other builds.
+With `config.workspaces.enabled: true`, the chart therefore runs no daemon, and each build gets a BuildKit pod of its own that starts from an empty cache.
+The chart can't see variables from `envFrom`, so set `sandbox.buildkit.enabled: false` yourself if you turn on workspaces there.
 BuildKit requires pod user namespaces (`hostUsers: false`) and an unmasked `/proc`, plus unconfined seccomp and AppArmor profiles, so your nodes and container runtime must support these settings.
 A sandbox namespace the chart creates gets the Pod Security level `privileged` while builds are on.
 Unsupported runtimes fail the build; Umpteenth does not fall back to sharing the builder's process namespace.
 The chart limits the shared builder to 1 CPU, 1 GiB of memory and 10 GiB of ephemeral storage by default through `sandbox.buildkit.resources`.
 A daemonless build pod has the same limits, with a 10 GiB limit on its build volume.
 Set the kubelet's `podPidsLimit` to bound builder processes.
-An external BuildKit daemon must enforce process isolation and resource limits too.
+An external BuildKit daemon must enforce process isolation and resource limits too, and must not be shared by workspaces that don't trust each other.
 For a registry inside the cluster, add a rule for it to `networkPolicy.build.extraEgress` and set `sandbox.registry.insecure: true` if it speaks plain HTTP.
 
 ## Replicas

@@ -87,7 +87,7 @@ sandbox:
   namespace: ""
   # Create the sandbox namespace, labeled with the Pod Security level below
   createNamespace: false
-  # The Pod Security level enforced there; empty means baseline, which fits sandboxes, or privileged while the BuildKit daemon runs there
+  # The Pod Security level enforced there; empty means baseline, which fits sandboxes, or privileged while sandbox.registry.repository is set, since image builds run there
   podSecurityLevel: ""
   # A RuntimeClass such as gvisor or kata for stronger isolation
   runtimeClass: ""
@@ -115,7 +115,8 @@ sandbox:
     insecure: false
   # The rootless BuildKit image of image builds; the app's default when empty
   buildImage: ""
-  # A BuildKit daemon that keeps the build cache, run while sandbox.registry.repository is set; without it every build starts from an empty cache in a pod of its own
+  # A BuildKit daemon that keeps the build cache, run while sandbox.registry.repository is set and config.workspaces.enabled isn't, since build steps can reach the daemon and with it the builds of other workspaces; without it every build starts from an empty cache in a pod of its own
+  # Turn it off yourself when envFrom enables workspaces, which the chart can't see
   # Rootless BuildKit needs unconfined seccomp and AppArmor profiles, which the Pod Security level baseline forbids
   buildkit:
     enabled: true

@@ -119,6 +119,10 @@ jobs:
             helm template umpteenth charts/umpteenth --set app.url=https://umpteenth.example.com "${args[@]}" \
               | docker run --rm -i ghcr.io/yannh/kubeconform:v0.7.0 -strict -summary
           done
+      - name: Check that workspaces don't share a BuildKit daemon
+        run: |
+          manifests="$(helm template umpteenth charts/umpteenth --set app.url=https://umpteenth.example.com --set sandbox.registry.repository=ghcr.io/acme/jobs --set config.workspaces.enabled=true)"
+          ! grep umpteenth-buildkit <<< "$manifests"
 
   sandbox:
     name: Sandbox conformance (${{ matrix.engine }})

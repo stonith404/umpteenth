@@ -44,9 +44,15 @@ app.kubernetes.io/component: server
 {{ .Values.sandbox.namespace | default .Release.Namespace }}
 {{- end -}}
 
-{{/* Whether the chart runs the BuildKit daemon */}}
+{{/* Whether the chart runs the BuildKit daemon, whose API any build step reaches, so workspaces must not share it */}}
 {{- define "umpteenth.buildkit" -}}
-{{- if and .Values.sandbox.buildkit.enabled .Values.sandbox.registry.repository -}}
+{{- $workspaces := dig "workspaces" "enabled" false (.Values.config | default dict) -}}
+{{- range .Values.extraEnv -}}
+{{- if eq .name "WORKSPACES_ENABLED" -}}
+{{- $workspaces = ne (toString .value) "false" -}}
+{{- end -}}
+{{- end -}}
+{{- if and .Values.sandbox.buildkit.enabled .Values.sandbox.registry.repository (not $workspaces) -}}
 true
 {{- end -}}
 {{- end -}}
