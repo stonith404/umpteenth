@@ -645,8 +645,8 @@ func TestRedactorLeavesItsOwnMarkersAlone(t *testing.T) {
 }
 
 func TestRedactorPrefersTheLongerOfTwoOverlappingSecrets(t *testing.T) {
-	redact := newRedactor(map[string]string{"DB_USER": "svc-reports", "DB_PASSWORD": "reports-9fK2xQ7LmZ4pTt"})
-	assert.Equal(t, "postgres://svc-[secret $DB_PASSWORD]@db", redact("postgres://svc-reports-9fK2xQ7LmZ4pTt@db"))
+	redact := newRedactor(map[string]string{"DB_USER": "svc-reports", "DB_LOGIN": "reports-9fK2xQ7LmZ4pTt"})
+	assert.Equal(t, "postgres://svc-[secret $DB_LOGIN]@db", redact("postgres://svc-reports-9fK2xQ7LmZ4pTt@db"))
 }
 
 func TestGraduationIsJudgedOnTheLatestRuns(t *testing.T) {
