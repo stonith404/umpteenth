@@ -133,4 +133,30 @@ func TestCallerSelectedImagesCannotBorrowRegistryCredentials(t *testing.T) {
 		_, err := a.Create(t.Context(), spec)
 		require.ErrorContains(t, err, "another job")
 	}
+
+	// Without a registry, job images only exist on the host
+	_, err := (&Adapter{}).Create(t.Context(), sandbox.Spec{JobID: "1", Image: "umpteenth/job-2:ready"})
+	require.ErrorContains(t, err, "another job")
+}
+
+// The engine resolves e6 to any image whose ID starts with it, such as another workspace's job image
+func TestCallerSelectedImagesAreNeverImageIDs(t *testing.T) {
+	var inspected []string
+	engine := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if name, ok := strings.CutPrefix(r.URL.Path, "/v1.47/images/"); ok {
+			inspected = append(inspected, strings.TrimSuffix(name, "/json"))
+		}
+		http.Error(w, `{"message":"No such image"}`, http.StatusNotFound)
+	}))
+	t.Cleanup(engine.Close)
+	cli, err := client.NewClientWithOpts(client.WithHost("tcp://"+strings.TrimPrefix(engine.URL, "http://")), client.WithVersion("1.47"))
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = cli.Close() })
+	a := &Adapter{cli: cli, log: slog.New(slog.DiscardHandler), cfg: Config{RegistryTransport: http.DefaultTransport}}
+
+	for _, image := range []string{"e6", "sha256:ab", strings.Repeat("a", 64)} {
+		_, err := a.Create(t.Context(), sandbox.Spec{Image: image})
+		require.Error(t, err, image)
+	}
+	require.Equal(t, []string{"docker.io/library/e6", "docker.io/library/sha256:ab"}, inspected)
 }

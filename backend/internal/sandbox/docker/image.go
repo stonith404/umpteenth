@@ -171,10 +171,11 @@ func (a *Adapter) baseImage(ctx context.Context, base dockerfile.Base) (image.In
 
 	// Fetch untrusted sources even when their names match a local image, so local IDs and aliases cannot bypass registry validation
 	if a.cfg.RegistryTransport != nil && !a.onRegistry(base.Ref) {
-		if err := a.pullPlatform(ctx, base.Ref, base.Platform); err != nil {
+		local := sourceRef(base.Ref, base.Platform)
+		if err := a.pullGuarded(ctx, base.Ref, base.Platform, local); err != nil {
 			return image.InspectResponse{}, err
 		}
-		return a.cli.ImageInspect(ctx, a.imageRef(base.Ref), opts...)
+		return a.cli.ImageInspect(ctx, local, opts...)
 	}
 
 	inspect, err := a.cli.ImageInspect(ctx, a.imageRef(base.Ref), opts...)
@@ -358,7 +359,7 @@ func (a *Adapter) pullImage(ctx context.Context, ref string) error {
 func (a *Adapter) pullPlatform(ctx context.Context, ref, platform string) error {
 	a.log.InfoContext(ctx, "Pulling image", "image", ref)
 	if a.cfg.RegistryTransport != nil && !a.onRegistry(ref) {
-		return a.pullGuarded(ctx, ref, platform)
+		return a.pullGuarded(ctx, ref, platform, a.imageRef(ref))
 	}
 	rc, err := a.cli.ImagePull(ctx, ref, image.PullOptions{RegistryAuth: a.registryAuth(ref), Platform: platform})
 	if err == nil {

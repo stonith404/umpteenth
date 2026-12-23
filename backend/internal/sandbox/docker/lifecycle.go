@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/distribution/reference"
 	"github.com/docker/docker/api/types/container"
 	"github.com/docker/docker/api/types/filters"
 	"github.com/docker/docker/api/types/mount"
@@ -29,6 +30,16 @@ func (a *Adapter) Create(ctx context.Context, spec sandbox.Spec) (sandbox.Sandbo
 		if err := sandbox.CheckRegistrySource(spec.Image, a.cfg.Registry, spec.JobID, a.cfg.DefaultImage); err != nil {
 			return nil, err
 		}
+		if isLocalJobImage(spec.Image) && !sandbox.InRegistry(spec.Image, localJobImagePrefix+spec.JobID) {
+			return nil, fmt.Errorf("image %s belongs to another job", spec.Image)
+		}
+
+		// The engine also takes an image ID or a prefix of one, such as e6, which would reach any image on the host, but never reads a full name as one
+		named, err := reference.ParseNormalizedNamed(spec.Image)
+		if err != nil {
+			return nil, fmt.Errorf("invalid image reference %q: %w", spec.Image, err)
+		}
+		spec.Image = named.String()
 	}
 	if spec.AgentUser == "" {
 		spec.AgentUser = sandbox.UserAgent

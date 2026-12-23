@@ -74,12 +74,15 @@ func TestGuardedArchiveImportsAndBuildsLocalSources(t *testing.T) {
 	require.NoError(t, err)
 	pinned := ref.Context().Name() + "@" + digest
 	require.NoError(t, a.pullPlatform(ctx, pinned, ""))
-	t.Cleanup(func() { _ = a.RemoveImage(context.Background(), a.imageRef(pinned)) })
+	t.Cleanup(func() {
+		_ = a.RemoveImage(context.Background(), a.imageRef(pinned))
+		_ = a.RemoveImage(context.Background(), sourceRef(ref.String(), info.OSType+"/"+config.Architecture))
+	})
 	inspect, err := a.ensureImage(ctx, pinned)
 	require.NoError(t, err)
 	require.NotEmpty(t, inspect.ID)
 	tag := "umpteenth-source-test:" + randomID(8)
-	built, err := a.BuildImage(ctx, sandbox.BuildSpec{Dockerfile: "FROM " + pinned + "\nCOPY --from=" + pinned + " /fixture /copied\nLABEL guarded=true\n", Tag: tag, Timeout: time.Minute})
+	built, err := a.BuildImage(ctx, sandbox.BuildSpec{Dockerfile: "FROM " + pinned + "\nCOPY --from=" + pinned + " /fixture /copied\nLABEL guarded=true\nFROM --platform=" + info.OSType + "/" + config.Architecture + " " + ref.String() + "\n", Tag: tag, Timeout: time.Minute})
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = a.RemoveImage(context.Background(), tag) })
 	require.NotEmpty(t, built.Digest)
@@ -89,6 +92,10 @@ func TestGuardedArchiveImportsAndBuildsLocalSources(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, map[string]string{labelInstance: "guarded-registry-test"}, inspect.Config.Labels)
 
-	// The build reuses the image imported before it
-	require.EqualValues(t, 1, layerPulls.Load())
+	// The build reuses the digest imported before it, and only downloads the tag, which may have moved since
+	require.EqualValues(t, 2, layerPulls.Load())
+
+	// Sandboxes start from the tag itself, so a build for any platform must not put its image there
+	_, err = cli.ImageInspect(ctx, ref.String())
+	require.True(t, isNotFound(err))
 }
