@@ -276,6 +276,10 @@ func TestMCPServesTheOlderProtocol(t *testing.T) {
 	require.Equal(t, http.StatusOK, status)
 	assert.Contains(t, body, `\"items\":[]`)
 
+	// The responses of a batch would pile up in memory until its last call is done
+	status, _ = s.post(t, s.token, `  [{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"list_jobs","arguments":{}}}]`)
+	assert.Equal(t, http.StatusBadRequest, status)
+
 	// Only POST carries messages
 	req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, s.url+mcpapi.Path, nil)
 	require.NoError(t, err)

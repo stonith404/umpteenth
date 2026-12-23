@@ -3,8 +3,11 @@
 package mcpapi
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
 	"fmt"
+	"io"
 	"net/http"
 	"net/url"
 	"time"
@@ -98,8 +101,28 @@ func (m *Module) RegisterRoutes(mux *http.ServeMux, api huma.API, handler http.H
 	}
 
 	// The pattern has no method, so the SDK answers anything but POST itself
-	mux.Handle(Path, auth.RequireBearerToken(m.verifyToken, opts)(mcpHandler))
+	mux.Handle(Path, auth.RequireBearerToken(m.verifyToken, opts)(refuseBatches(mcpHandler)))
 	return nil
+}
+
+// refuseBatches answers 400 to a JSON-RPC batch, which the SDK still accepts from clients on the 2025-03-26 protocol
+// The responses of a batch are held in memory until its last call is done, so one small request could take gigabytes
+func refuseBatches(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		// The first token tells a batch from a single message, and what was read for it is put back in front of the body
+		body := http.MaxBytesReader(w, r.Body, mcp.DefaultMaxRequestBodyBytes)
+		var start bytes.Buffer
+		token, _ := json.NewDecoder(io.TeeReader(body, &start)).Token()
+		if token == json.Delim('[') {
+			http.Error(w, "JSON-RPC batches are not supported", http.StatusBadRequest)
+			return
+		}
+		r.Body = struct {
+			io.Reader
+			io.Closer
+		}{io.MultiReader(&start, body), body}
+		next.ServeHTTP(w, r)
+	})
 }
 
 func newServer(spec *huma.OpenAPI, handler http.Handler) (*mcp.Server, error) {
