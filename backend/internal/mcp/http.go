@@ -59,6 +59,13 @@ func (t *sessionTransport) RoundTrip(req *http.Request) (*http.Response, error) 
 		t.abort()
 		return nil, errTooManyRequests
 	}
+
+	// The session cancels its requests in the background, so one that starts after its end could still reach the server
+	// Only a check after counting the request is safe, since the end of the session is what makes room for more replies
+	if err := t.session.Err(); err != nil {
+		release()
+		return nil, err
+	}
 	resp, err := t.base.RoundTrip(req.WithContext(ctx))
 	if err != nil {
 		release()
