@@ -2,9 +2,15 @@ package mcp
 
 import (
 	"context"
+	"errors"
 	"io"
 	"mime"
 	"net/http"
+	"sync"
+	"sync/atomic"
+
+	"github.com/modelcontextprotocol/go-sdk/jsonrpc"
+	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
 
 	"github.com/stonith404/umpteenth/backend/internal/egress"
 )
@@ -15,19 +21,43 @@ const (
 	maxMessageBytes = 4 << 20
 	// maxMessageValues bounds the JSON values of a message, since the SDK decodes each into a map or struct many times its size
 	maxMessageValues = 100_000
+	// maxPendingReplies bounds the requests of a server it hasn't taken the reply to, since the SDK keeps each one in memory until then
+	// Honest servers only send a ping or ask for the roots now and then
+	maxPendingReplies = 16
 )
 
-// sessionTransport applies the message limits to the responses of an HTTP server, and ends its requests with the session
+var errTooManyRequests = errors.New("the server sends requests without taking the replies")
+
+// toolCall marks the context of a tool call, which tells its HTTP request from the reply to a request of the server
+type toolCall struct{}
+
+// sessionTransport applies the message limits to the responses of an HTTP server, and ends its requests with the session or once too many replies are pending
 type sessionTransport struct {
 	base    http.RoundTripper
 	session context.Context
+	abort   func()
+	pending atomic.Int64
 }
 
 func (t *sessionTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 	// The request also covers reading the response, so it is only released with the body
 	ctx, cancel := context.WithCancel(req.Context())
 	stop := context.AfterFunc(t.session, cancel)
-	release := func() { stop(); cancel() }
+
+	// Tool calls may take long and run in parallel, while everything else but a few requests of the SDK are replies
+	reply := req.Context().Value(toolCall{}) == nil
+	release := sync.OnceFunc(func() {
+		stop()
+		cancel()
+		if reply {
+			t.pending.Add(-1)
+		}
+	})
+	if reply && t.pending.Add(1) > maxPendingReplies {
+		release()
+		t.abort()
+		return nil, errTooManyRequests
+	}
 	resp, err := t.base.RoundTrip(req.WithContext(ctx))
 	if err != nil {
 		release()
@@ -55,4 +85,32 @@ type releasingBody struct {
 func (b *releasingBody) Close() error {
 	defer b.release()
 	return b.ReadCloser.Close()
+}
+
+// boundedStdio ends the session of a stdio server once too many replies are pending
+type boundedStdio struct{ sdk.IOTransport }
+
+func (t *boundedStdio) Connect(ctx context.Context) (sdk.Connection, error) {
+	conn, err := t.IOTransport.Connect(ctx)
+	return &boundedConnection{Connection: conn}, err
+}
+
+type boundedConnection struct {
+	sdk.Connection
+	pending atomic.Int64
+}
+
+func (c *boundedConnection) Read(ctx context.Context) (jsonrpc.Message, error) {
+	msg, err := c.Connection.Read(ctx)
+	if req, ok := msg.(*jsonrpc.Request); ok && req.IsCall() && c.pending.Add(1) > maxPendingReplies {
+		return nil, errTooManyRequests
+	}
+	return msg, err
+}
+
+func (c *boundedConnection) Write(ctx context.Context, msg jsonrpc.Message) error {
+	if _, ok := msg.(*jsonrpc.Response); ok {
+		defer c.pending.Add(-1)
+	}
+	return c.Connection.Write(ctx, msg)
 }

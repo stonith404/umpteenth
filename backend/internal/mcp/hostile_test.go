@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -187,5 +188,43 @@ func TestSessionsCloseWithoutTheServersHelp(t *testing.T) {
 		_, err := s.Tools(t.Context(), &ToolBudget{})
 		require.NoError(t, err)
 		requireCloses(t, s)
+	})
+}
+
+func TestServersThatFloodRequestsAreCutOff(t *testing.T) {
+	// The SDK answers an unknown method itself, so no handler of the client sees these requests
+	flood := func(w io.Writer, format string) {
+		for i := range 10 * maxPendingReplies {
+			if _, err := fmt.Fprintf(w, format, i); err != nil {
+				return
+			}
+		}
+	}
+
+	t.Run("HTTP", func(t *testing.T) {
+		var replies atomic.Int64
+		s := hostileHTTP(t, func(w http.ResponseWriter, r *http.Request, req rpcRequest) {
+			if req.Method == "" {
+				replies.Add(1)
+				<-r.Context().Done()
+				return
+			}
+			w.Header().Set("Content-Type", "text/event-stream")
+			flood(w, "data: "+`{"jsonrpc":"2.0","id":"r%d","method":"unknown"}`+"\n\n")
+			w.(http.Flusher).Flush()
+			<-r.Context().Done()
+		})
+		_, err := s.Tools(t.Context(), &ToolBudget{})
+		require.Error(t, err)
+		require.LessOrEqual(t, replies.Load(), int64(maxPendingReplies))
+	})
+
+	t.Run("stdio", func(t *testing.T) {
+		s := hostileStdio(t, func(w io.Writer, _ rpcRequest) bool {
+			flood(w, `{"jsonrpc":"2.0","id":"r%d","method":"unknown"}`+"\n")
+			return false
+		})
+		_, err := s.Tools(t.Context(), &ToolBudget{})
+		require.ErrorContains(t, err, errTooManyRequests.Error())
 	})
 }

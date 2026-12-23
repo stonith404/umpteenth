@@ -109,12 +109,15 @@ func (m *Manager) connectHTTP(ctx context.Context, cfg ServerConfig) (*Session, 
 	sessionCtx, abort := context.WithCancel(context.WithoutCancel(ctx))
 	stop := context.AfterFunc(ctx, abort)
 	defer stop()
-	recorder := &unauthorizedRecorder{base: &sessionTransport{base: httpClient.Transport, session: sessionCtx}}
+	recorder := &unauthorizedRecorder{base: httpClient.Transport}
 	var transport http.RoundTripper = recorder
 	if cfg.OAuth != nil {
 		transport = &oauthTransport{base: transport, origin: serverOrigin, tokens: cfg.OAuth}
 	}
-	httpClient.Transport = &originHeaderTransport{base: transport, origin: serverOrigin, headers: cfg.Headers}
+	transport = &originHeaderTransport{base: transport, origin: serverOrigin, headers: cfg.Headers}
+
+	// The session's limits come first, so they also cover requests that wait for a fresh OAuth token
+	httpClient.Transport = &sessionTransport{base: transport, session: sessionCtx, abort: abort}
 
 	// Streamable HTTP is the current transport; the legacy SSE transport is tried for older servers
 	cs, err := newClient().Connect(ctx, &sdk.StreamableClientTransport{Endpoint: cfg.URL, HTTPClient: httpClient, DisableStandaloneSSE: true, MaxRetries: 2, MaxEventSize: maxMessageBytes}, nil)
@@ -154,7 +157,7 @@ func connectStdio(ctx context.Context, cfg ServerConfig, sb sandbox.Sandbox) (*S
 	defer stop()
 
 	stdout := egress.LimitValues(io.NopCloser(proc.Stdout()), maxMessageValues, false)
-	cs, err := newClient().Connect(ctx, &sdk.IOTransport{Reader: stdout, Writer: proc.Stdin(), MaxLineLength: maxMessageBytes}, nil)
+	cs, err := newClient().Connect(ctx, &boundedStdio{sdk.IOTransport{Reader: stdout, Writer: proc.Stdin(), MaxLineLength: maxMessageBytes}}, nil)
 	if err != nil {
 		abort()
 		msg := strings.TrimSpace(stderr.String())
@@ -249,7 +252,7 @@ func (s *Session) Call(ctx context.Context, tool string, args json.RawMessage) (
 	if len(args) > 0 && string(args) != "null" {
 		arguments = args
 	}
-	res, err := s.cs.CallTool(ctx, &sdk.CallToolParams{Name: tool, Arguments: arguments})
+	res, err := s.cs.CallTool(context.WithValue(ctx, toolCall{}, true), &sdk.CallToolParams{Name: tool, Arguments: arguments})
 	if err != nil {
 		return "", true, err
 	}
