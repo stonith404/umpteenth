@@ -38,6 +38,8 @@ func New(allowPrivate bool, blocked ...netip.Prefix) *Guard {
 		transport.Proxy = nil
 	}
 	transport.DialContext = dialer.DialContext
+	// Go allows 10 MiB of headers, which take many times that in memory once parsed, and no limit on the body covers them
+	transport.MaxResponseHeaderBytes = 64 << 10
 	g.transport = transport
 	return g
 }

@@ -170,3 +170,18 @@ func TestLimitValuesCountsEachMessage(t *testing.T) {
 		})
 	}
 }
+
+func TestHTTPClientRefusesHugeHeaders(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		for i := range 10_000 {
+			w.Header().Set("X-Header-"+strconv.Itoa(i), "value")
+		}
+	}))
+	t.Cleanup(srv.Close)
+
+	resp, err := New(true).HTTPClient(0).Get(srv.URL)
+	if err == nil {
+		_ = resp.Body.Close()
+	}
+	require.ErrorContains(t, err, "server response headers exceeded")
+}
