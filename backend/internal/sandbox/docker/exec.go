@@ -191,6 +191,38 @@ func (s *containerSandbox) startExec(ctx context.Context, req sandbox.ExecReques
 	return h, nil
 }
 
+// run execs a command as the agent and returns its exit code
+// It goes without the shim, which cuts off output the caller is slow to read, so the end of ctx only ends the stream and not the command
+func (s *containerSandbox) run(ctx context.Context, cmd []string, stdout, stderr io.Writer) (int, error) {
+	uid := strconv.Itoa(s.agentUser.UID())
+	created, err := s.a.cli.ContainerExecCreate(ctx, s.id, container.ExecOptions{
+		User:         uid + ":" + uid,
+		WorkingDir:   "/",
+		Cmd:          cmd,
+		AttachStdout: true,
+		AttachStderr: true,
+	})
+	if err != nil {
+		return -1, s.translate(ctx, fmt.Errorf("failed to create exec: %w", err))
+	}
+	resp, err := s.a.cli.ContainerExecAttach(ctx, created.ID, container.ExecAttachOptions{})
+	if err != nil {
+		return -1, s.translate(ctx, fmt.Errorf("failed to start exec: %w", err))
+	}
+	defer resp.Close()
+	defer context.AfterFunc(ctx, resp.Close)()
+
+	_, err = stdcopy.StdCopy(stdout, stderr, resp.Reader)
+	if ctx.Err() != nil {
+		return -1, context.Cause(ctx)
+	}
+	if err != nil {
+		return -1, err
+	}
+	res, err := s.execResult(&execHandle{id: created.ID}, false)
+	return res.ExitCode, err
+}
+
 // killExec terminates an exec's process group with `ump exec --kill`, run as the same user so it can signal it
 // It returns once the kill mode finished, which is within its 1.5s grace period
 func (s *containerSandbox) killExec(h *execHandle) {

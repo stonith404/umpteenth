@@ -19,7 +19,7 @@ import (
 	"github.com/stonith404/umpteenth/backend/internal/sandbox"
 )
 
-// maxSymlinkHops bounds symlink resolution in ReadFile and Archive
+// maxSymlinkHops bounds symlink resolution in ReadFile
 const maxSymlinkHops = 8
 
 // PutFiles writes files through the engine's archive API, which works whether Umpteenth runs on the host or in a container
@@ -146,32 +146,9 @@ func (s *containerSandbox) readFile(ctx context.Context, p string, max int64) ([
 
 // Archive streams a directory as a tar whose entry names are relative to that directory
 // Reading fails with ErrOutputTooLarge once the archive grows beyond max bytes
+// The engine's own archive reads as root and follows a mount point the agent moved below the directory, which would hand out files of a host folder that only root may read
 func (s *containerSandbox) Archive(ctx context.Context, dir string, max int64) (io.ReadCloser, error) {
-	if max <= 0 {
-		return nil, errors.New("Archive needs a positive size limit")
-	}
-	// A directory that is a symlink isn't followed, since the engine reads as root and the link could lead to files the agent may not read, e.g. /ump/outputs pointing at another user's home
-	dir = path.Clean(dir)
-	if !path.IsAbs(dir) {
-		return nil, fmt.Errorf("invalid sandbox path %q", dir)
-	}
-	rc, stat, err := s.a.cli.CopyFromContainer(ctx, s.id, dir)
-	if err != nil {
-		return nil, s.translatePath(ctx, dir, err)
-	}
-	if !stat.Mode.IsDir() {
-		_ = rc.Close()
-		return nil, fmt.Errorf("%s is not a directory", dir)
-	}
-
-	// Re-root the engine's archive, whose entries start with the directory's base name, while counting the bytes produced
-	pr, pw := io.Pipe()
-	go func() {
-		err := rerootArchive(&limitWriter{w: pw, max: max}, rc, stat.Name)
-		_ = rc.Close()
-		_ = pw.CloseWithError(err)
-	}()
-	return pr, nil
+	return sandbox.ArchiveDir(ctx, []string{sandbox.UmpBinary, "files", "archive"}, dir, max, s.run)
 }
 
 // open fetches a path from the engine, following symlinks the way a process in the sandbox would
@@ -222,55 +199,6 @@ func (s *containerSandbox) translatePath(ctx context.Context, p string, err erro
 		return fmt.Errorf("%w: %w", sandbox.ErrSandboxGone, err)
 	}
 	return fmt.Errorf("%s: %w", p, fs.ErrNotExist)
-}
-
-// rerootArchive copies a tar, dropping the root entry and the base-name prefix of every other entry
-func rerootArchive(w io.Writer, r io.Reader, base string) error {
-	tr := tar.NewReader(r)
-	tw := tar.NewWriter(w)
-	prefix := strings.TrimSuffix(base, "/") + "/"
-	for {
-		hdr, err := tr.Next()
-		if errors.Is(err, io.EOF) {
-			break
-		}
-		if err != nil {
-			return err
-		}
-		name, ok := strings.CutPrefix(hdr.Name, prefix)
-		if !ok || name == "" {
-			continue
-		}
-		hdr.Name = name
-		// Hard links point at other entries, so their targets move with them
-		if hdr.Typeflag == tar.TypeLink {
-			hdr.Linkname = strings.TrimPrefix(hdr.Linkname, prefix)
-		}
-		if err := tw.WriteHeader(hdr); err != nil {
-			return err
-		}
-		// #nosec G110 -- the archive stream is already bounded by the caller's size limit
-		if _, err := io.Copy(tw, tr); err != nil {
-			return err
-		}
-	}
-	return tw.Close()
-}
-
-// limitWriter fails with ErrOutputTooLarge once more than max bytes were written
-type limitWriter struct {
-	w   io.Writer
-	n   int64
-	max int64
-}
-
-func (l *limitWriter) Write(b []byte) (int, error) {
-	if l.n+int64(len(b)) > l.max {
-		return 0, fmt.Errorf("%w: archive is larger than %d bytes", sandbox.ErrOutputTooLarge, l.max)
-	}
-	n, err := l.w.Write(b)
-	l.n += int64(n)
-	return n, err
 }
 
 // ancestors returns the directories above an absolute path, outermost first and without the root

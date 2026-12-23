@@ -23,7 +23,7 @@ const (
 
 func init() {
 	register("files", command{
-		Summary:  "Write, read and archive files for sandbox adapters without a file API of their own",
+		Summary:  "Write, read and archive files for sandbox adapters",
 		Internal: true,
 		Run:      runFiles,
 	})
@@ -37,7 +37,7 @@ type filesError struct {
 
 func (e *filesError) Error() string { return e.err.Error() }
 
-// runFiles dispatches ump files put, read and archive, which the Kubernetes adapter runs as root because its API can only exec
+// runFiles dispatches ump files put, read and archive, which the Kubernetes adapter runs as root because its API can only exec, while the Docker adapter only archives, as the agent
 func runFiles(args []string) int {
 	if len(args) == 0 {
 		_, _ = fmt.Fprintln(os.Stderr, "Usage: ump files put | read --max bytes [--user uid[:gid]] <path> | archive --max bytes [--user uid[:gid]] <dir>")
@@ -50,7 +50,7 @@ func runFiles(args []string) int {
 	case "read", "archive":
 		flags := flag.NewFlagSet("ump files "+args[0], flag.ContinueOnError)
 		limit := flags.Int64("max", 0, "fail once more than this many bytes were produced")
-		user := flags.String("user", "", "read as this uid[:gid] instead of root")
+		user := flags.String("user", "", "read as this uid[:gid], which takes root")
 		if flags.Parse(args[1:]) != nil || flags.NArg() != 1 || *limit <= 0 {
 			_, _ = fmt.Fprintf(os.Stderr, "Usage: ump files %s --max bytes [--user uid[:gid]] <path>\n", args[0])
 			return 2
@@ -197,7 +197,7 @@ func readFile(w io.Writer, p string, limit int64) error {
 }
 
 // archiveDir writes a tar of a directory with entry names relative to it, and fails once more than limit bytes were produced
-// A directory that is a symlink isn't followed, since ump reads as root and the link could lead to files the agent may not read
+// A directory that is a symlink isn't followed, since outputs belong in the directory itself
 func archiveDir(w io.Writer, dir string, limit int64) error {
 	info, err := os.Lstat(dir) // #nosec G703 -- archiving the adapter's directory is the purpose of this command
 	if errors.Is(err, fs.ErrNotExist) {

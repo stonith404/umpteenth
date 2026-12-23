@@ -23,6 +23,7 @@ import (
 	"github.com/docker/docker/api/types/container"
 	"github.com/docker/docker/api/types/filters"
 	"github.com/docker/docker/api/types/network"
+	"github.com/docker/docker/api/types/volume"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
@@ -541,7 +542,7 @@ func TestArchiveDoesNotFollowASymlinkedDirectory(t *testing.T) {
 	run(sandbox.UserRoot, "mkdir -p /root/private && echo top-secret > /root/private/key && chmod -R go-rwx /root/private")
 	run(sandbox.UserAgent, "mkdir -p /ump && rm -rf /ump/outputs && ln -s /root/private /ump/outputs")
 
-	// The host collects outputs as root, so it must not follow the link
+	// The link is refused, although the agent it is read as couldn't follow it either
 	rc, err := sb.Archive(ctx, "/ump/outputs", 1<<20)
 	if err == nil {
 		data, _ := io.ReadAll(rc)
@@ -549,4 +550,59 @@ func TestArchiveDoesNotFollowASymlinkedDirectory(t *testing.T) {
 		assert.NotContains(t, string(data), "top-secret")
 	}
 	assert.Error(t, err)
+}
+
+func TestArchiveNeverReadsHostFoldersAsRoot(t *testing.T) {
+	requireEngine(t)
+	t.Cleanup(func() { cleanupTestResources(t) })
+	a := newTestAdapter(t)
+	ctx := t.Context()
+	mount := hostFolder(t, a, sandbox.ModeReadOnly, "echo top-secret > /folder/key && chmod 600 /folder/key && echo shared > /folder/shared")
+	sb, err := a.Create(ctx, sandbox.Spec{Network: sandbox.NetworkNone, Mounts: []sandbox.Mount{mount}, TTL: time.Hour})
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = a.Destroy(context.WithoutCancel(ctx), sb.ID()) })
+
+	// The agent owns /ump, so it can lead the folder's mount point into its outputs, where the engine would mount the folder again to archive it
+	res, err := sb.Exec(ctx, sandbox.ExecRequest{Cmd: []string{"sh", "-c", "mkdir -p /ump/outputs/data && echo mine > /ump/outputs/own.txt && mv /ump/folders /ump/moved && ln -s /ump/outputs /ump/folders"}})
+	require.NoError(t, err)
+	require.Equal(t, 0, res.ExitCode)
+
+	rc, err := sb.Archive(ctx, "/ump/outputs", 1<<20)
+	require.NoError(t, err)
+	defer func() { _ = rc.Close() }()
+	data, err := io.ReadAll(rc)
+	require.NoError(t, err)
+	assert.True(t, strings.Contains(string(data), "mine"), "the agent's own output is missing")
+	assert.False(t, strings.Contains(string(data), "top-secret"), "the archive holds a file only root may read")
+}
+
+// hostFolder fills a folder of the Docker host with a script that runs as root and sees it at /folder, and returns a mount of it
+// It is the directory of a volume, since the engine's host may be a virtual machine this process has no files on
+func hostFolder(t *testing.T, a *Adapter, mode sandbox.FolderMode, script string) sandbox.Mount {
+	t.Helper()
+	ctx := t.Context()
+	vol, err := a.cli.VolumeCreate(ctx, volume.CreateOptions{Name: testInstancePrefix() + randomID(4)})
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = a.cli.VolumeRemove(context.WithoutCancel(ctx), vol.Name, true) })
+	filler, err := a.cli.ContainerCreate(ctx, &container.Config{
+		Image:      sandboxtest.DefaultImage,
+		User:       "0:0",
+		Entrypoint: []string{"sh", "-c", script},
+		Labels:     map[string]string{labelInstance: a.cfg.InstanceID, labelRole: "test-filler"},
+	}, &container.HostConfig{Binds: []string{vol.Name + ":/folder"}}, nil, nil, "")
+	require.NoError(t, err)
+	defer func() {
+		_ = a.cli.ContainerRemove(context.WithoutCancel(ctx), filler.ID, container.RemoveOptions{Force: true})
+	}()
+	require.NoError(t, a.cli.ContainerStart(ctx, filler.ID, container.StartOptions{}))
+	waitCh, errCh := a.cli.ContainerWait(ctx, filler.ID, container.WaitConditionNotRunning)
+	select {
+	case res := <-waitCh:
+		require.EqualValues(t, 0, res.StatusCode)
+	case err := <-errCh:
+		require.NoError(t, err)
+	}
+
+	a.cfg.Folders = []sandbox.Folder{{Path: vol.Mountpoint, Mode: mode}}
+	return sandbox.Mount{Name: "data", Path: vol.Mountpoint, Mode: mode}
 }

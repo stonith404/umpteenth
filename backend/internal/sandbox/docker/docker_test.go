@@ -34,47 +34,6 @@ func tarEntries(t *testing.T, r io.Reader) map[string]*tar.Header {
 	}
 }
 
-func TestRerootArchive(t *testing.T) {
-	// The engine prefixes every entry with the directory's base name
-	var src bytes.Buffer
-	tw := tar.NewWriter(&src)
-	for _, hdr := range []*tar.Header{
-		{Name: "outputs/", Typeflag: tar.TypeDir, Mode: 0o755},
-		{Name: "outputs/a.txt", Typeflag: tar.TypeReg, Mode: 0o644, Size: 1},
-		{Name: "outputs/sub/", Typeflag: tar.TypeDir, Mode: 0o755},
-		{Name: "outputs/sub/b", Typeflag: tar.TypeReg, Mode: 0o600, Size: 0},
-		{Name: "outputs/c", Typeflag: tar.TypeLink, Linkname: "outputs/a.txt"},
-	} {
-		require.NoError(t, tw.WriteHeader(hdr))
-		if hdr.Size > 0 {
-			_, _ = tw.Write([]byte("a"))
-		}
-	}
-	require.NoError(t, tw.Close())
-
-	var dst bytes.Buffer
-	require.NoError(t, rerootArchive(&dst, &src, "outputs"))
-	entries := tarEntries(t, &dst)
-	assert.Len(t, entries, 4)
-	assert.Contains(t, entries, "a.txt")
-	assert.Contains(t, entries, "sub/")
-	assert.Contains(t, entries, "sub/b")
-	require.Contains(t, entries, "c")
-	assert.Equal(t, "a.txt", entries["c"].Linkname)
-}
-
-func TestLimitWriter(t *testing.T) {
-	var buf bytes.Buffer
-	w := &limitWriter{w: &buf, max: 5}
-	_, err := w.Write([]byte("abc"))
-	require.NoError(t, err)
-	_, err = w.Write([]byte("de"))
-	require.NoError(t, err)
-	_, err = w.Write([]byte("f"))
-	assert.ErrorIs(t, err, sandbox.ErrOutputTooLarge)
-	assert.Equal(t, "abcde", buf.String())
-}
-
 func TestAncestorsAndTarMode(t *testing.T) {
 	assert.Equal(t, []string{"/ump", "/ump/toolkit"}, ancestors("/ump/toolkit/x.sh"))
 	assert.Empty(t, ancestors("/top"))
