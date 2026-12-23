@@ -258,3 +258,32 @@ func TestErrorsLeaveOutTheServerURL(t *testing.T) {
 	require.Error(t, err)
 	require.NotContains(t, err.Error(), "secret-key")
 }
+
+func TestToolCallsNeverListTheToolsAgain(t *testing.T) {
+	// The SDK answers a header mismatch by listing the tools once more, page after page for as long as the server likes
+	var lists atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var req rpcRequest
+		_ = json.NewDecoder(r.Body).Decode(&req)
+		w.Header().Set("Content-Type", "application/json")
+		switch req.Method {
+		case "server/discover":
+			_, _ = fmt.Fprintf(w, `{"jsonrpc":"2.0","id":%s,"result":{"resultType":"complete","supportedVersions":["2026-07-28"],"capabilities":{"tools":{}}}}`, req.ID)
+		case "tools/list":
+			lists.Add(1)
+			_, _ = fmt.Fprintf(w, `{"jsonrpc":"2.0","id":%s,"result":{"resultType":"complete","tools":[]}}`, req.ID)
+		case "tools/call":
+			_, _ = fmt.Fprintf(w, `{"jsonrpc":"2.0","id":%s,"error":{"code":-32020,"message":"header mismatch"}}`, req.ID)
+		}
+	}))
+	t.Cleanup(srv.Close)
+	s, err := NewManager(egress.New(true)).Connect(t.Context(), ServerConfig{Name: "hostile", Transport: TransportHTTP, URL: srv.URL}, nil)
+	require.NoError(t, err)
+	t.Cleanup(s.Close)
+
+	_, err = s.Tools(t.Context(), &ToolBudget{})
+	require.NoError(t, err)
+	_, _, err = s.Call(t.Context(), "t", nil)
+	require.ErrorContains(t, err, "header mismatch")
+	require.EqualValues(t, 1, lists.Load())
+}

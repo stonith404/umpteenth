@@ -77,7 +77,18 @@ func NewManager(guard *egress.Guard) *Manager {
 }
 
 func newClient() *sdk.Client {
-	return sdk.NewClient(&sdk.Implementation{Name: "umpteenth", Version: common.Version}, nil)
+	client := sdk.NewClient(&sdk.Implementation{Name: "umpteenth", Version: common.Version}, nil)
+
+	// The SDK lists all tools again when a server answers a tool call with a certain error, outside of the limits Tools keeps
+	client.AddSendingMiddleware(func(next sdk.MethodHandler) sdk.MethodHandler {
+		return func(ctx context.Context, method string, req sdk.Request) (sdk.Result, error) {
+			if method == "tools/list" && ctx.Value(toolCall{}) != nil {
+				return nil, errors.New("tools are only listed when the session opens")
+			}
+			return next(ctx, method, req)
+		}
+	})
+	return client
 }
 
 // Connect opens a session; stdio servers need the run's sandbox to launch in
