@@ -11,6 +11,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -568,4 +569,59 @@ func TestStreamStopsAtTheToolCallLimit(t *testing.T) {
 	})
 	require.ErrorIs(t, err, llm.ErrTooManyToolCalls)
 	assert.Equal(t, llm.MaxToolCalls, announced, "calls past the limit are not announced")
+}
+
+func TestStreamRefusesOversizedNamesAndIDs(t *testing.T) {
+	// A kilobyte is normal, since LiteLLM puts Gemini's thought signature into the ID
+	tests := map[string]struct {
+		model, id, name string
+		refused         bool
+	}{
+		"a signature in the ID": {model: "m", id: strings.Repeat("x", 4<<10), name: "read_file"},
+		"a huge ID":             {model: "m", id: strings.Repeat("x", 100<<10), name: "read_file", refused: true},
+		"a huge tool name":      {model: "m", id: "c", name: strings.Repeat("x", 100<<10), refused: true},
+		"a huge model name":     {model: strings.Repeat("x", 100<<10), id: "c", name: "read_file", refused: true},
+	}
+	for name, tt := range tests {
+		t.Run(name, func(t *testing.T) {
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				w.Header().Set("Content-Type", "text/event-stream")
+				_, _ = fmt.Fprintf(w, `data: {"model":%q,"choices":[{"index":0,"delta":{"tool_calls":[{"index":0,"id":%q,"type":"function","function":{"name":%q,"arguments":"{}"}}]},"finish_reason":"tool_calls"}]}`+"\n\n", tt.model, tt.id, tt.name)
+			}))
+			t.Cleanup(srv.Close)
+			p, err := New(llm.Config{BaseURL: srv.URL + "/v1"})
+			require.NoError(t, err)
+
+			_, err = p.Stream(context.Background(), llm.Request{Model: "gpt-5.2", Messages: []llm.Message{userText("Hi")}}, nil)
+			if tt.refused {
+				require.ErrorIs(t, err, llm.ErrAnswerTooLarge)
+				return
+			}
+			require.NoError(t, err)
+		})
+	}
+}
+
+func TestAnswersDontKeepTheirEventsInMemory(t *testing.T) {
+	// The SDK cuts strings out of the event they came in, and an answer stays in the conversation until the run ends
+	const padding = 16 << 20
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "text/event-stream")
+		_, _ = fmt.Fprintf(w, `data: {"model":"m","padding":%q,"choices":[{"index":0,"delta":{"tool_calls":[{"index":0,"id":"c","type":"function","function":{"name":"read_file","arguments":"{}"}}]},"finish_reason":"tool_calls"}]}`+"\n\n", strings.Repeat("x", padding))
+	}))
+	t.Cleanup(srv.Close)
+	p, err := New(llm.Config{BaseURL: srv.URL + "/v1"})
+	require.NoError(t, err)
+
+	heap := func() uint64 {
+		runtime.GC()
+		var stats runtime.MemStats
+		runtime.ReadMemStats(&stats)
+		return stats.HeapAlloc
+	}
+	before := heap()
+	resp, err := p.Stream(context.Background(), llm.Request{Model: "gpt-5.2", Messages: []llm.Message{userText("Hi")}}, nil)
+	require.NoError(t, err)
+	require.Less(t, heap(), before+padding/2)
+	runtime.KeepAlive(resp)
 }

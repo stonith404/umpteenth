@@ -90,6 +90,10 @@ func (p *Provider) Stream(ctx context.Context, req llm.Request, onDelta func(llm
 	if err != nil {
 		return nil, err
 	}
+	err = llm.FinishAnswer(resp)
+	if err != nil {
+		return nil, fmt.Errorf("openai: %w", err)
+	}
 	resp.Latency = time.Since(start)
 	if resp.Model == "" {
 		resp.Model = req.Model

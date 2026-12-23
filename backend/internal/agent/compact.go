@@ -105,9 +105,9 @@ func messageChars(messages []llm.Message, reasoningText bool) int64 {
 			case p.Type == llm.PartText:
 				chars += len(p.Text)
 			case p.Type == llm.PartToolCall && p.ToolCall != nil:
-				chars += len(p.ToolCall.Name) + len(p.ToolCall.Args) + len(p.ToolCall.Opaque)
+				chars += len(p.ToolCall.ID) + len(p.ToolCall.Name) + len(p.ToolCall.Args) + len(p.ToolCall.Opaque)
 			case p.Type == llm.PartToolResult && p.ToolResult != nil:
-				chars += len(p.ToolResult.Content)
+				chars += len(p.ToolResult.CallID) + len(p.ToolResult.Content)
 			case p.Type == llm.PartReasoning && p.Reasoning != nil:
 				chars += len(p.Reasoning.Opaque)
 				if reasoningText {

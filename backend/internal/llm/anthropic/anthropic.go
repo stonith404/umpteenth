@@ -100,13 +100,18 @@ func (p *Provider) Stream(ctx context.Context, req llm.Request, onDelta func(llm
 	if err != nil {
 		return nil, err
 	}
-	return &llm.Response{
+	resp := &llm.Response{
 		Message: message,
 		Stop:    mapStop(msg.StopReason),
 		Usage:   mapUsage(msg.Usage),
 		Latency: time.Since(start),
 		Model:   msg.Model,
-	}, nil
+	}
+	err = llm.FinishAnswer(resp)
+	if err != nil {
+		return nil, fmt.Errorf("anthropic: %w", err)
+	}
+	return resp, nil
 }
 
 // answerBytes is how many bytes an event adds to the answer

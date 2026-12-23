@@ -255,6 +255,36 @@ const MaxAnswerBytes = 4 << 20
 // ErrAnswerTooLarge is returned for an answer that passes MaxAnswerBytes
 var ErrAnswerTooLarge = errors.New("the answer is larger than any model writes in one call")
 
+// maxNameBytes bounds the model name and the tool call IDs and names of one answer together
+// They are sent back on every turn and stored whole several times on the timeline, so they need a far smaller limit than the answer
+// LiteLLM puts Gemini's thought signature into the ID of a call, which makes IDs of a kilobyte or more normal
+const maxNameBytes = 64 << 10
+
+// FinishAnswer refuses an answer whose names and IDs pass maxNameBytes and detaches the others from the stream, which every adapter does before it returns one
+func FinishAnswer(resp *Response) error {
+	size := len(resp.Model)
+	for _, call := range resp.Message.ToolCalls() {
+		size += len(call.ID) + len(call.Name)
+	}
+	if size > maxNameBytes {
+		return ErrAnswerTooLarge
+	}
+
+	// The SDKs cut strings out of the event they came in, so a few bytes that stay in the conversation would keep megabytes of padding in memory
+	resp.Model = strings.Clone(resp.Model)
+	for i := range resp.Message.Parts {
+		part := &resp.Message.Parts[i]
+		part.Text = strings.Clone(part.Text)
+		if part.ToolCall != nil {
+			part.ToolCall.ID, part.ToolCall.Name = strings.Clone(part.ToolCall.ID), strings.Clone(part.ToolCall.Name)
+		}
+		if part.Reasoning != nil {
+			part.Reasoning.Text = strings.Clone(part.Reasoning.Text)
+		}
+	}
+	return nil
+}
+
 // MaxToolCalls bounds the tool calls of one answer, several times what models make in parallel
 // Adapters stop reading a stream that passes it, since tiny calls well within MaxAnswerBytes would otherwise each become a live event and a goroutine
 const MaxToolCalls = 128
