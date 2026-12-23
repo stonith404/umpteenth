@@ -133,7 +133,7 @@ func (m *Module) beginLogin(ctx context.Context, workspaceID, userID string, s m
 	}
 	var oc oauthConfig
 	_ = json.Unmarshal([]byte(s.OauthConfig), &oc)
-	secret, err := m.deps.Secrets.Expand(ctx, workspaceID, oc.ClientSecret)
+	secret, err := m.deps.Secrets.Expand(ctx, workspaceID, oc.ClientSecret, maxExpandedBytes)
 	if err != nil {
 		return "", err
 	}

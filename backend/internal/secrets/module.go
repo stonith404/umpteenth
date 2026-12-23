@@ -76,8 +76,8 @@ func (m *Module) Resolve(ctx context.Context, workspaceID, name string) (string,
 var templatePattern = regexp.MustCompile(`\{\{\s*secret:([A-Za-z0-9_.-]+)\s*\}\}`)
 
 // Expand replaces {{secret:NAME}} references in a value with the secret's plaintext
-// It stops at the first reference that can't be resolved, and never returns a partly expanded value
-func (m *Module) Expand(ctx context.Context, workspaceID, value string) (string, error) {
+// It stops at the first reference that can't be resolved or once the secrets take more than limit bytes, and never returns a partly expanded value
+func (m *Module) Expand(ctx context.Context, workspaceID, value string, limit int) (string, error) {
 	var firstErr error
 	out := templatePattern.ReplaceAllStringFunc(value, func(ref string) string {
 		if firstErr != nil {
@@ -85,6 +85,12 @@ func (m *Module) Expand(ctx context.Context, workspaceID, value string) (string,
 		}
 		plain, err := m.Resolve(ctx, workspaceID, templatePattern.FindStringSubmatch(ref)[1])
 		firstErr = err
+
+		// A short reference stands for a value of many KB, so a small request that repeats one would otherwise take gigabytes
+		limit -= len(plain)
+		if err == nil && limit < 0 {
+			firstErr = apperror.Unsupported("The referenced secrets are too large in total, reference fewer or shorter ones")
+		}
 		return plain
 	})
 	if firstErr != nil {

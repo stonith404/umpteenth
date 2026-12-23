@@ -4,6 +4,9 @@ package mcpservers
 
 import (
 	"context"
+	"errors"
+	"strconv"
+	"strings"
 	"testing"
 	"time"
 
@@ -87,6 +90,30 @@ func TestOnePersonsTestSandboxesAreLimitedOverAllWorkspaces(t *testing.T) {
 	second := addServer(t, m, other, serverBody{Name: "local", Transport: "stdio", Command: "npx"})
 	_, err := m.test(other, &idInput{ID: second.ID})
 	require.True(t, apperror.IsCode(err, apperror.CodeRateLimited), err)
+}
+
+// repeatedSecrets expands every value to 1000 bytes, unless that passes the limit
+type repeatedSecrets struct{}
+
+func (repeatedSecrets) Expand(_ context.Context, _, _ string, limit int) (string, error) {
+	if limit < 1000 {
+		return "", errors.New("too large")
+	}
+	return strings.Repeat("x", 1000), nil
+}
+
+func TestAllValuesOfAServerShareOneExpansionLimit(t *testing.T) {
+	m, ctx, wid := newTestModule(t)
+	m.deps.Secrets = repeatedSecrets{}
+	env := map[string]string{}
+	for i := range maxExpandedBytes / 1000 {
+		env[strconv.Itoa(i)] = "{{secret:w}}"
+	}
+	_, err := m.expandAll(ctx, wid, env)
+	require.NoError(t, err)
+	env["one more"] = "{{secret:w}}"
+	_, err = m.expandAll(ctx, wid, env)
+	require.ErrorContains(t, err, "too large")
 }
 
 func TestStaleServerUpdateCannotRebindANewLogin(t *testing.T) {

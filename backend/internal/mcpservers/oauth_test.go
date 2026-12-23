@@ -25,7 +25,9 @@ import (
 // plainSecrets leaves values as they are, since these tests reference no secrets
 type plainSecrets struct{}
 
-func (plainSecrets) Expand(_ context.Context, _, value string) (string, error) { return value, nil }
+func (plainSecrets) Expand(_ context.Context, _, value string, _ int) (string, error) {
+	return value, nil
+}
 
 // newTestModule returns the module on a fresh database and a context signed in as a user of its workspace
 func newTestModule(t *testing.T) (*Module, context.Context, string) {

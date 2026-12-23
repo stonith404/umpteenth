@@ -32,7 +32,7 @@ import (
 
 // SecretExpander replaces {{secret:NAME}} references with secret values
 type SecretExpander interface {
-	Expand(ctx context.Context, workspaceID, value string) (string, error)
+	Expand(ctx context.Context, workspaceID, value string, limit int) (string, error)
 }
 
 // JobChecker verifies a job belongs to the workspace
@@ -145,13 +145,18 @@ func (m *Module) expandedHeaders(ctx context.Context, workspaceID string, s mcps
 	return m.expandAll(ctx, workspaceID, headers)
 }
 
+// maxExpandedBytes bounds a server's environment or headers with the secrets filled in, which leaves room for several secrets of the largest size
+const maxExpandedBytes = 1 << 20
+
 func (m *Module) expandAll(ctx context.Context, workspaceID string, in map[string]string) (map[string]string, error) {
 	out := make(map[string]string, len(in))
+	left := maxExpandedBytes
 	for k, v := range in {
-		expanded, err := m.deps.Secrets.Expand(ctx, workspaceID, v)
+		expanded, err := m.deps.Secrets.Expand(ctx, workspaceID, v, left)
 		if err != nil {
 			return nil, err
 		}
+		left -= len(expanded)
 		out[k] = expanded
 	}
 	return out, nil
