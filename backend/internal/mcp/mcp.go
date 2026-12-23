@@ -164,43 +164,45 @@ func connectStdio(ctx context.Context, cfg ServerConfig, sb sandbox.Sandbox) (*S
 const (
 	maxToolPages = 100
 	// maxToolName is the longest name the MCP spec recommends, which matters since a run records the name with every call
-	maxToolName  = 128
-	maxTools     = 512
-	maxToolBytes = 8 << 20
+	maxToolName = 128
+	maxTools    = 512
+	// maxToolBytes is more than a model reads as tool definitions, and stays low since the SDK keeps every page in a decoded form that takes many times its size
+	maxToolBytes = 1 << 20
 )
 
-// ToolBudget bounds a tool catalog across one server or a whole run
+// ToolBudget is what the tool catalogs of a run have taken up so far
 type ToolBudget struct {
 	count int
 	bytes int
 }
 
-// Add reserves space for one tool definition
-func (b *ToolBudget) Add(info ToolInfo) error {
-	size := len(info.Name) + len(info.Description) + len(info.InputSchema)
-	if b.count >= maxTools {
-		return fmt.Errorf("a run exposes at most %d MCP tools", maxTools)
-	}
-	if size > maxToolBytes-b.bytes {
-		return fmt.Errorf("MCP tool definitions may total at most %d bytes", maxToolBytes)
-	}
-	b.count++
-	b.bytes += size
-	return nil
-}
-
 // Tools lists the server's tools, filtered by the allow-list
 // A name the server lists twice is kept once, since model APIs reject duplicate tool names, and a tool with an overlong name is left out
-func (s *Session) Tools(ctx context.Context) ([]ToolInfo, error) {
+func (s *Session) Tools(ctx context.Context, budget *ToolBudget) ([]ToolInfo, error) {
 	var out []ToolInfo
-	var budget ToolBudget
 	var cursor string
 	seen := map[string]bool{}
 	cursors := map[string]bool{}
+
+	// What the server said about itself and its whole pages count, since the session holds on to all of it, whether the tools are left out below or not
+	reserve := func(kept any) error {
+		raw, _ := json.Marshal(kept)
+		budget.bytes += len(raw)
+		if budget.bytes > maxToolBytes {
+			return fmt.Errorf("failed to list tools of %s: the tool lists of a run may total at most %d bytes", s.cfg.Name, maxToolBytes)
+		}
+		return nil
+	}
+	if err := reserve(s.cs.InitializeResult()); err != nil {
+		return nil, err
+	}
 	for page := 0; ; page++ {
 		res, err := s.cs.ListTools(ctx, &sdk.ListToolsParams{Cursor: cursor})
 		if err != nil {
 			return nil, fmt.Errorf("failed to list tools of %s: %w", s.cfg.Name, err)
+		}
+		if err := reserve(res); err != nil {
+			return nil, err
 		}
 		for _, t := range res.Tools {
 			if seen[t.Name] || len(t.Name) > maxToolName || (s.cfg.AllowedTools != nil && !slices.Contains(s.cfg.AllowedTools, t.Name)) {
@@ -218,8 +220,9 @@ func (s *Session) Tools(ctx context.Context) ([]ToolInfo, error) {
 				// MCP defaults the destructive hint to true but only applies it to tools that are not read-only
 				info.Destructive = !info.ReadOnly && (t.Annotations.DestructiveHint == nil || *t.Annotations.DestructiveHint)
 			}
-			if err := budget.Add(info); err != nil {
-				return nil, fmt.Errorf("failed to list tools of %s: %w", s.cfg.Name, err)
+			budget.count++
+			if budget.count > maxTools {
+				return nil, fmt.Errorf("failed to list tools of %s: a run exposes at most %d MCP tools", s.cfg.Name, maxTools)
 			}
 			out = append(out, info)
 		}

@@ -50,7 +50,7 @@ func TestDuplicateToolNamesAreListedOnce(t *testing.T) {
 		}
 		return &sdk.ListToolsResult{Tools: []*sdk.Tool{tool}}
 	})
-	tools, err := s.Tools(t.Context())
+	tools, err := s.Tools(t.Context(), &ToolBudget{})
 	require.NoError(t, err)
 	require.Len(t, tools, 1)
 }
@@ -61,7 +61,7 @@ func TestToolsWithOverlongNamesAreLeftOut(t *testing.T) {
 	s := hostileSession(t, func(string) *sdk.ListToolsResult {
 		return &sdk.ListToolsResult{Tools: []*sdk.Tool{{Name: longest + "n", InputSchema: schema}, {Name: longest, InputSchema: schema}}}
 	})
-	tools, err := s.Tools(t.Context())
+	tools, err := s.Tools(t.Context(), &ToolBudget{})
 	require.NoError(t, err)
 	require.Len(t, tools, 1)
 	require.Equal(t, longest, tools[0].Name)
@@ -71,7 +71,7 @@ func TestEndlessToolPagesStop(t *testing.T) {
 	s := hostileSession(t, func(string) *sdk.ListToolsResult {
 		return &sdk.ListToolsResult{Tools: []*sdk.Tool{}, NextCursor: "again"}
 	})
-	_, err := s.Tools(t.Context())
+	_, err := s.Tools(t.Context(), &ToolBudget{})
 	require.ErrorContains(t, err, "more pages")
 }
 
@@ -92,7 +92,7 @@ func TestToolCatalogCountIsBoundedAcrossPages(t *testing.T) {
 		return &sdk.ListToolsResult{Tools: tools, NextCursor: next}
 	})
 
-	_, err := s.Tools(t.Context())
+	_, err := s.Tools(t.Context(), &ToolBudget{})
 	require.ErrorContains(t, err, "at most 512 MCP tools")
 }
 
@@ -101,8 +101,21 @@ func TestToolCatalogBytesAreBounded(t *testing.T) {
 		return &sdk.ListToolsResult{Tools: []*sdk.Tool{{Name: "oversized", Description: strings.Repeat("x", maxToolBytes), InputSchema: map[string]any{"type": "object"}}}}
 	})
 
-	_, err := s.Tools(t.Context())
+	_, err := s.Tools(t.Context(), &ToolBudget{})
 	require.ErrorContains(t, err, "may total at most")
+}
+
+func TestToolPagesCountEvenIfTheirToolsAreLeftOut(t *testing.T) {
+	// The SDK keeps every page for as long as the session lasts, whether its tools are used or not
+	tool := &sdk.Tool{Name: "same", Description: strings.Repeat("x", maxToolBytes/10), InputSchema: map[string]any{"type": "object"}}
+	page := 0
+	s := hostileSession(t, func(string) *sdk.ListToolsResult {
+		page++
+		return &sdk.ListToolsResult{Tools: []*sdk.Tool{tool}, NextCursor: fmt.Sprint(page)}
+	})
+	_, err := s.Tools(t.Context(), &ToolBudget{})
+	require.ErrorContains(t, err, "may total at most")
+	require.Equal(t, 10, page)
 }
 
 func TestToolNamesCannotCollideAfterSanitizingOrTruncating(t *testing.T) {

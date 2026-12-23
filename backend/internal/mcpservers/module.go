@@ -497,7 +497,7 @@ func (m *Module) test(ctx context.Context, in *idInput) (*testOutput, error) {
 	if err == nil {
 		defer session.Close()
 		var tools []mcp.ToolInfo
-		tools, err = session.Tools(testCtx)
+		tools, err = session.Tools(testCtx, &mcp.ToolBudget{})
 		if tools != nil {
 			out.Body.Tools = tools
 		}

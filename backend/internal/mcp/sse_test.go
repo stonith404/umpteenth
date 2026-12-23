@@ -49,7 +49,7 @@ func TestLegacySSESessionOutlivesTheConnectContext(t *testing.T) {
 	session, err := m.Connect(connectCtx, ServerConfig{Name: "legacy", Transport: TransportHTTP, URL: srv.URL + "/sse"}, nil)
 	require.NoError(t, err)
 	t.Cleanup(session.Close)
-	tools, err := session.Tools(connectCtx)
+	tools, err := session.Tools(connectCtx, &ToolBudget{})
 	require.NoError(t, err)
 	require.Len(t, tools, 1)
 	cancel()

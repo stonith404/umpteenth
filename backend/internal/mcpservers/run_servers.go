@@ -103,8 +103,11 @@ func (s *runServers) connect(row mcpserversdb.ListJobServersRow) {
 	connectCtx, cancel := context.WithTimeout(s.ctx, connectTimeout)
 	session, err := s.m.manager.Connect(connectCtx, cfg, s.rc.Sandbox)
 	var infos []mcp.ToolInfo
+
+	// The same budget applies across every server of the run, and only the server that overflows it is left out, since the order servers connect in follows main's calls
+	nextBudget := s.budget
 	if err == nil {
-		infos, err = session.Tools(connectCtx)
+		infos, err = session.Tools(connectCtx, &nextBudget)
 	}
 	cancel()
 	if err != nil {
@@ -112,20 +115,6 @@ func (s *runServers) connect(row mcpserversdb.ListJobServersRow) {
 			session.Close()
 		}
 		s.skip(row.Name, connectError(err), fmt.Sprintf("MCP server %s is unavailable: %s", row.Name, connectError(err)))
-		return
-	}
-
-	// The same bound applies across every server of the run, and only the server that overflows it is left out, since the order servers connect in follows main's calls
-	nextBudget := s.budget
-	var limitErr error
-	for _, info := range infos {
-		if limitErr = nextBudget.Add(info); limitErr != nil {
-			break
-		}
-	}
-	if limitErr != nil {
-		session.Close()
-		s.skip(row.Name, limitErr.Error(), fmt.Sprintf("MCP server %s was skipped: %s", row.Name, limitErr))
 		return
 	}
 
