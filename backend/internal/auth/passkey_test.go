@@ -11,6 +11,7 @@ import (
 	"encoding/binary"
 	"encoding/json"
 	"net/http"
+	"strings"
 	"testing"
 	"time"
 
@@ -266,6 +267,21 @@ func TestPasskeyCeremoniesAreAnsweredOnce(t *testing.T) {
 	require.NoError(t, err)
 	_, _, err = svc.FinishPasskeySignUp(t.Context(), ceremony.Value, a.create(t, options))
 	require.True(t, apperror.IsCode(err, apperror.CodePasskeyFailed))
+}
+
+func TestPasskeyCeremoniesDontStoreOverlongRedirects(t *testing.T) {
+	svc, _ := newPasskeyTestService(t, false)
+
+	// Anyone can start a ceremony, so what it stores until it expires must stay small
+	redirect := "/" + strings.Repeat("<", 1<<20)
+	_, _, err := svc.BeginPasskeySignUp(t.Context(), SignUp{Name: "Ada", Redirect: redirect})
+	require.NoError(t, err)
+	_, _, err = svc.BeginPasskeySignIn(t.Context(), redirect)
+	require.NoError(t, err)
+
+	var longest int
+	require.NoError(t, svc.db.QueryRowContext(t.Context(), "SELECT MAX(LENGTH(data)) FROM passkey_ceremonies").Scan(&longest))
+	require.Less(t, longest, 16<<10)
 }
 
 func TestPasskeysOfUnknownCredentialsDontSignIn(t *testing.T) {

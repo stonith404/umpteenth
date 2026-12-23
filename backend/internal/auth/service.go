@@ -289,9 +289,12 @@ func (s *Service) GetUser(ctx context.Context, id string) (authdb.User, error) {
 	return user, nil
 }
 
+// maxRedirectLength is more than any page's address takes, and keeps what an unfinished sign-in stores small, since anyone can start one
+const maxRedirectLength = 2048
+
 // safeRedirect only allows same-origin relative paths, so the login flow cannot be used as an open redirect
 func safeRedirect(redirect string) string {
-	if redirect == "" || !strings.HasPrefix(redirect, "/") || strings.HasPrefix(redirect, "//") || strings.HasPrefix(redirect, "/\\") {
+	if len(redirect) > maxRedirectLength || !strings.HasPrefix(redirect, "/") || strings.HasPrefix(redirect, "//") || strings.HasPrefix(redirect, "/\\") {
 		return "/"
 	}
 	if u, err := url.Parse(redirect); err != nil || u.Host != "" || u.Scheme != "" {
