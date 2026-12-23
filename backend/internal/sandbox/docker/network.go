@@ -89,7 +89,7 @@ func (a *Adapter) createNetwork(ctx context.Context, name string, labels map[str
 	// A host without IPv6 can't create such a network, and has no link-local address to take away either
 	if !isolates || (err != nil && !isConflict(err)) {
 		if err != nil {
-			a.log.DebugContext(ctx, "Creating a sandbox network without IPv6", "network", name, "error", err)
+			a.log.WarnContext(ctx, "Creating a sandbox network without the IPv6 isolation, through which sandboxes may reach the Docker host if it has IPv6", "network", name, "error", err)
 		}
 		opts.EnableIPv6 = new(false)
 		delete(opts.Options, "com.docker.network.bridge.gateway_mode_ipv6")
