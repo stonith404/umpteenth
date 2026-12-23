@@ -84,6 +84,12 @@ After a run that ran out of memory, time or turns, reflection suggests higher li
 To keep a job from running by itself without deleting it, click **Pause** in the job header.
 The button shows on jobs with a schedule or a webhook token, the two things that start runs without you.
 
+## Deleting a job
+
+Deleting a job also deletes its state and its playbook with all versions, for good.
+Its runs stay in the workspace, and waiting ones are cancelled.
+A run that is executing at that moment finishes, but can no longer read or save state.
+
 ## Mode and learning
 
 The **Learning** card holds two switches, both on for a new job.

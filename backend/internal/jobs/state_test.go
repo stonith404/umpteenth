@@ -18,6 +18,7 @@ import (
 	"github.com/stonith404/umpteenth/backend/internal/database"
 	"github.com/stonith404/umpteenth/backend/internal/httpserver"
 	"github.com/stonith404/umpteenth/backend/internal/jobs/jobsdb"
+	"github.com/stonith404/umpteenth/backend/internal/playbook"
 	"github.com/stonith404/umpteenth/backend/internal/principal"
 	"github.com/stonith404/umpteenth/backend/internal/runner"
 	"github.com/stonith404/umpteenth/backend/internal/testutil"
@@ -229,4 +230,46 @@ func TestStateSearchReadsOnlyTheStartOfAValue(t *testing.T) {
 		require.NoError(t, err)
 		assert.Len(t, out.Body.Items, want, term)
 	}
+}
+
+func TestOnlyPeopleSaveNoStateWithoutStorage(t *testing.T) {
+	m, queue, db := newTestModule(t)
+	wid := testutil.SeedWorkspace(t, db)
+	jobID := testutil.SeedJob(t, db, wid, ConcurrencySkip)
+	ctx := principal.WithPrincipal(t.Context(), principal.Principal{WorkspaceID: wid})
+	queue.refuse = apperror.Conflict("out of storage")
+
+	_, err := m.putState(ctx, &putStateInput{ID: jobID, Key: "note"})
+	assert.True(t, apperror.IsCode(err, apperror.CodeConflict), err)
+
+	// A run that lost the place it got to would do its work again the next time, so it still saves its state
+	require.NoError(t, m.ForJob(jobID).Set(ctx, "cursor", "5"))
+}
+
+func TestDeletingAJobDeletesItsStateAndPlaybookForGood(t *testing.T) {
+	m, _, db := newTestModule(t)
+	wid := testutil.SeedWorkspace(t, db)
+	jobID := testutil.SeedJob(t, db, wid, ConcurrencySkip)
+	ctx := principal.WithPrincipal(t.Context(), principal.Principal{WorkspaceID: wid})
+	save := func() error {
+		_, err := m.deps.Playbooks.Save(ctx, wid, jobID, playbook.Content{}, playbook.VersionMeta{Author: playbook.AuthorReflection})
+		return err
+	}
+	store := m.ForJob(jobID)
+	require.NoError(t, store.Set(ctx, "cursor", "5"))
+	require.NoError(t, save())
+	_, err := m.archive(ctx, &idInput{ID: jobID})
+	require.NoError(t, err)
+
+	// A run or reflection that outlives the job can't store anything anymore, and learns that the state is gone rather than empty
+	assert.True(t, apperror.IsCode(store.Set(ctx, "cursor", "6"), apperror.CodeNotFound))
+	assert.True(t, apperror.IsCode(save(), apperror.CodeNotFound))
+	_, _, err = store.Get(ctx, "cursor")
+	assert.True(t, apperror.IsCode(err, apperror.CodeNotFound), err)
+	_, err = store.List(ctx)
+	assert.True(t, apperror.IsCode(err, apperror.CodeNotFound), err)
+
+	var left int
+	require.NoError(t, db.QueryRowContext(ctx, "SELECT (SELECT COUNT(*) FROM job_state) + (SELECT COUNT(*) FROM playbook_versions)").Scan(&left))
+	assert.Zero(t, left)
 }

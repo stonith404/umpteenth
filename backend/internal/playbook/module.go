@@ -40,6 +40,8 @@ type Dependencies struct {
 	DB     *database.DB
 	Jobs   JobChecker
 	Images ImageBuilds
+	// CheckStorage refuses to store more in a workspace whose owner is out of storage
+	CheckStorage func(ctx context.Context, workspaceID string) error
 }
 
 type Module struct {
@@ -53,9 +55,10 @@ func New(deps Dependencies) *Module {
 }
 
 // SetDependencies wires the collaborators built after this module
-func (m *Module) SetDependencies(jobs JobChecker, images ImageBuilds) {
+func (m *Module) SetDependencies(jobs JobChecker, images ImageBuilds, checkStorage func(ctx context.Context, workspaceID string) error) {
 	m.deps.Jobs = jobs
 	m.deps.Images = images
+	m.deps.CheckStorage = checkStorage
 }
 
 // Content returns a playbook version; version 0 is the empty playbook of a job that has not learned anything
@@ -331,6 +334,10 @@ func (m *Module) update(ctx context.Context, in *updateInput) (*playbookOutput, 
 	if err != nil {
 		return nil, err
 	}
+	err = m.deps.CheckStorage(ctx, wid)
+	if err != nil {
+		return nil, err
+	}
 	summary := in.Body.Summary
 	if summary == "" {
 		summary = "Edited by hand"
@@ -405,6 +412,10 @@ type rollbackInput struct {
 func (m *Module) rollback(ctx context.Context, in *rollbackInput) (*playbookOutput, error) {
 	wid := principal.WorkspaceID(ctx)
 	err := m.deps.Jobs.JobExists(ctx, wid, in.ID)
+	if err != nil {
+		return nil, err
+	}
+	err = m.deps.CheckStorage(ctx, wid)
 	if err != nil {
 		return nil, err
 	}

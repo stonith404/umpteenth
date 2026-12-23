@@ -45,6 +45,8 @@ type fakeQueue struct {
 
 func (q *fakeQueue) CheckTrigger(context.Context, string) error { return q.refuse }
 
+func (q *fakeQueue) CheckStorage(context.Context, string) error { return q.refuse }
+
 func (q *fakeQueue) Create(ctx context.Context, n runs.NewRun) (string, error) {
 	id := database.NewID()
 	_, err := q.db.ExecContext(ctx, `INSERT INTO runs (id, workspace_id, job_id, number, status, mode, trigger, playbook_version, queued_at) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)`,

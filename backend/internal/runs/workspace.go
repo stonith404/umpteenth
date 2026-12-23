@@ -30,7 +30,7 @@ func (m *Module) CheckHandover(ctx context.Context, tx *database.Tx, workspaceID
 	}{
 		{int64(m.deps.MaxConcurrentPerOwner), q.CountOwnerSlots, fmt.Sprintf("With this workspace, more of your runs would execute at once than the %d allowed, wait for some to finish or cancel them first", m.deps.MaxConcurrentPerOwner)},
 		{int64(m.deps.MaxQueuedPerOwner), q.CountOwnerQueuedRuns, fmt.Sprintf("With this workspace, more of your runs would wait than the %d allowed, wait for some to start or cancel them first", m.deps.MaxQueuedPerOwner)},
-		{m.deps.MaxStoragePerOwner, q.SumOwnerStorage, fmt.Sprintf("With this workspace, you would use more than your %d MB of storage, delete some runs or skills first", m.deps.MaxStoragePerOwner>>20)},
+		{m.deps.MaxStoragePerOwner, q.SumOwnerStorage, fmt.Sprintf("With this workspace, you would use more than your %d MB of storage, delete some runs, skills or jobs first", m.deps.MaxStoragePerOwner>>20)},
 	} {
 		if limit.max == 0 {
 			continue

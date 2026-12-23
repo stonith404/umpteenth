@@ -33,6 +33,8 @@ type runQueue struct {
 
 func (q *runQueue) CheckTrigger(context.Context, string) error { return nil }
 
+func (q *runQueue) CheckStorage(context.Context, string) error { return nil }
+
 func (q *runQueue) Create(ctx context.Context, n runs.NewRun) (string, error) {
 	id := database.NewID()
 	_, err := q.db.ExecContext(ctx, `INSERT INTO runs (id, workspace_id, job_id, number, status, mode, trigger, playbook_version, queued_at) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)`,

@@ -371,16 +371,33 @@ func changedSince[T comparable](own, seen *T) bool {
 }
 
 func (m *Module) archive(ctx context.Context, in *idInput) (*struct{}, error) {
-	n, err := m.queries.ArchiveJob(ctx, jobsdb.ArchiveJobParams{WorkspaceID: principal.WorkspaceID(ctx), ID: in.ID, ArchivedAt: new(database.Now())})
+	wid := principal.WorkspaceID(ctx)
+	err := m.deps.DB.InTx(ctx, func(tx *database.Tx) error {
+		q := jobsdb.New(tx)
+		n, err := q.ArchiveJob(ctx, jobsdb.ArchiveJobParams{WorkspaceID: wid, ID: in.ID, ArchivedAt: new(database.Now())})
+		if err != nil {
+			return fmt.Errorf("failed to delete job: %w", err)
+		}
+		if n == 0 {
+			return apperror.NotFound("Job")
+		}
+
+		// Only the job's row stays for its runs, while its state and playbook would keep taking up storage that nobody can free
+		err = q.DeleteJobState(ctx, in.ID)
+		if err != nil {
+			return fmt.Errorf("failed to delete the job's state: %w", err)
+		}
+		err = q.DeletePlaybook(ctx, in.ID)
+		if err != nil {
+			return fmt.Errorf("failed to delete the job's playbook: %w", err)
+		}
+		return nil
+	})
 	if err != nil {
-		return nil, fmt.Errorf("failed to delete job: %w", err)
-	}
-	if n == 0 {
-		return nil, apperror.NotFound("Job")
+		return nil, err
 	}
 
 	// Runs still waiting for their turn would never start once the job is gone, so they are cancelled
-	wid := principal.WorkspaceID(ctx)
 	live, err := m.queries.ListActiveRunsForJob(ctx, jobsdb.ListActiveRunsForJobParams{WorkspaceID: wid, JobID: in.ID})
 	if err != nil {
 		return nil, fmt.Errorf("failed to load the job's runs: %w", err)
@@ -523,7 +540,15 @@ func (m *Module) getState(ctx context.Context, in *stateKeyInput) (*getStateOutp
 }
 
 func (m *Module) putState(ctx context.Context, in *putStateInput) (*struct{}, error) {
-	_, err := m.getJob(ctx, principal.WorkspaceID(ctx), in.ID)
+	wid := principal.WorkspaceID(ctx)
+	_, err := m.getJob(ctx, wid, in.ID)
+	if err != nil {
+		return nil, err
+	}
+
+	// Only people are refused at the storage limit, since a run that can't save where it got to would do its work again the next time
+	// No run starts at the limit, so what runs still add stays small
+	err = m.deps.Runs.CheckStorage(ctx, wid)
 	if err != nil {
 		return nil, err
 	}

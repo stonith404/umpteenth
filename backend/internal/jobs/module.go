@@ -25,6 +25,8 @@ import (
 type RunQueue interface {
 	// CheckTrigger refuses a new run the workspace may not have right now
 	CheckTrigger(ctx context.Context, workspaceID string) error
+	// CheckStorage refuses to store more in a workspace whose owner is out of storage
+	CheckStorage(ctx context.Context, workspaceID string) error
 	Create(ctx context.Context, n runs.NewRun) (string, error)
 	Submit(ctx context.Context, runID string) error
 	Cancel(ctx context.Context, workspaceID, runID string) error

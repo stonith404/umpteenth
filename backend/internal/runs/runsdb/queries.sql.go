@@ -921,10 +921,13 @@ WITH owned AS (
     SELECT sibling.workspace_id FROM workspace_members o JOIN workspace_members sibling ON sibling.user_id = o.user_id AND sibling.role = 'owner'
     WHERE o.workspace_id = $1 AND o.role = 'owner'))
 SELECT CAST((SELECT COALESCE(SUM(r.stored_bytes), 0) FROM runs r WHERE r.stored_bytes > 0 AND r.workspace_id IN (SELECT id FROM owned))
-  + (SELECT COALESCE(SUM(s.archive_size), 0) FROM skills s WHERE s.workspace_id IN (SELECT id FROM owned)) AS BIGINT)
+  + (SELECT COALESCE(SUM(s.archive_size), 0) FROM skills s WHERE s.workspace_id IN (SELECT id FROM owned))
+  + (SELECT COALESCE(SUM(OCTET_LENGTH(s.key) + OCTET_LENGTH(s.value)), 0) FROM job_state s JOIN jobs j ON j.id = s.job_id WHERE j.archived_at IS NULL AND j.workspace_id IN (SELECT id FROM owned))
+  + (SELECT COALESCE(SUM(OCTET_LENGTH(v.content) + COALESCE(OCTET_LENGTH(v.ops), 0)), 0) FROM playbook_versions v JOIN jobs j ON j.id = v.job_id WHERE j.archived_at IS NULL AND j.workspace_id IN (SELECT id FROM owned)) AS BIGINT)
 `
 
-// Adds up the runs and skills of all workspaces of the workspace's owner, like the slots do
+// Adds up the runs, skills, job state and playbooks of all workspaces of the workspace's owner, like the slots do
+// Only jobs that still exist count, since nobody could free what a deleted one left behind
 func (q *Queries) SumOwnerStorage(ctx context.Context, workspaceID string) (int64, error) {
 	row := q.db.QueryRowContext(ctx, sumOwnerStorage, workspaceID)
 	var column_1 int64

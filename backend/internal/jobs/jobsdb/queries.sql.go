@@ -108,6 +108,24 @@ func (q *Queries) DeleteJob(ctx context.Context, arg DeleteJobParams) error {
 	return err
 }
 
+const deleteJobState = `-- name: DeleteJobState :exec
+DELETE FROM job_state WHERE job_id = $1
+`
+
+func (q *Queries) DeleteJobState(ctx context.Context, jobID string) error {
+	_, err := q.db.ExecContext(ctx, deleteJobState, jobID)
+	return err
+}
+
+const deletePlaybook = `-- name: DeletePlaybook :exec
+DELETE FROM playbook_versions WHERE job_id = $1
+`
+
+func (q *Queries) DeletePlaybook(ctx context.Context, jobID string) error {
+	_, err := q.db.ExecContext(ctx, deletePlaybook, jobID)
+	return err
+}
+
 const deleteState = `-- name: DeleteState :execrows
 DELETE FROM job_state WHERE job_id = $1 AND key = $2
 `
@@ -372,15 +390,19 @@ func (q *Queries) ListState(ctx context.Context, jobID string) ([]ListStateRow, 
 	return items, nil
 }
 
-const lockStateForWrite = `-- name: LockStateForWrite :exec
-UPDATE jobs SET updated_at = updated_at WHERE id = $1
+const lockStateForWrite = `-- name: LockStateForWrite :execrows
+UPDATE jobs SET updated_at = updated_at WHERE id = $1 AND archived_at IS NULL
 `
 
 // Writes to one job's state take turns on the job's row, so concurrent writes can't together pass a limit that each of them checks alone
 // unscoped: a state store belongs to a job its caller already reached through its workspace
-func (q *Queries) LockStateForWrite(ctx context.Context, jobID string) error {
-	_, err := q.db.ExecContext(ctx, lockStateForWrite, jobID)
-	return err
+// A deleted job takes no more state, since nobody could delete it
+func (q *Queries) LockStateForWrite(ctx context.Context, jobID string) (int64, error) {
+	result, err := q.db.ExecContext(ctx, lockStateForWrite, jobID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
 }
 
 const nextRunNumber = `-- name: NextRunNumber :one

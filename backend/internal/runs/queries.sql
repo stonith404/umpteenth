@@ -132,13 +132,16 @@ UPDATE runs SET stored_bytes = COALESCE(OCTET_LENGTH(input), 0) + COALESCE(OCTET
 WHERE workspace_id = sqlc.arg(workspace_id) AND finished_at < sqlc.arg(before) AND finished_at >= sqlc.arg(after) AND stored_bytes > 0;
 
 -- name: SumOwnerStorage :one
--- Adds up the runs and skills of all workspaces of the workspace's owner, like the slots do
+-- Adds up the runs, skills, job state and playbooks of all workspaces of the workspace's owner, like the slots do
+-- Only jobs that still exist count, since nobody could free what a deleted one left behind
 WITH owned AS (
   SELECT w.id FROM workspaces w WHERE w.id = sqlc.arg(workspace_id) OR w.id IN (
     SELECT sibling.workspace_id FROM workspace_members o JOIN workspace_members sibling ON sibling.user_id = o.user_id AND sibling.role = 'owner'
     WHERE o.workspace_id = sqlc.arg(workspace_id) AND o.role = 'owner'))
 SELECT CAST((SELECT COALESCE(SUM(r.stored_bytes), 0) FROM runs r WHERE r.stored_bytes > 0 AND r.workspace_id IN (SELECT id FROM owned))
-  + (SELECT COALESCE(SUM(s.archive_size), 0) FROM skills s WHERE s.workspace_id IN (SELECT id FROM owned)) AS BIGINT);
+  + (SELECT COALESCE(SUM(s.archive_size), 0) FROM skills s WHERE s.workspace_id IN (SELECT id FROM owned))
+  + (SELECT COALESCE(SUM(OCTET_LENGTH(s.key) + OCTET_LENGTH(s.value)), 0) FROM job_state s JOIN jobs j ON j.id = s.job_id WHERE j.archived_at IS NULL AND j.workspace_id IN (SELECT id FROM owned))
+  + (SELECT COALESCE(SUM(OCTET_LENGTH(v.content) + COALESCE(OCTET_LENGTH(v.ops), 0)), 0) FROM playbook_versions v JOIN jobs j ON j.id = v.job_id WHERE j.archived_at IS NULL AND j.workspace_id IN (SELECT id FROM owned)) AS BIGINT);
 
 -- name: IsWorkspaceAbandoned :one
 -- A workspace nobody has joined yet isn't abandoned

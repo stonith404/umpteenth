@@ -179,7 +179,7 @@ type NewRun struct {
 	Error  string
 }
 
-// CheckStorage refuses to store more once the runs and skills of the workspace's owner take up all the storage they may have
+// CheckStorage refuses to store more once the runs, skills and jobs of the workspace's owner take up all the storage they may have
 func (m *Module) CheckStorage(ctx context.Context, workspaceID string) error {
 	if m.deps.MaxStoragePerOwner == 0 {
 		return nil
@@ -189,7 +189,7 @@ func (m *Module) CheckStorage(ctx context.Context, workspaceID string) error {
 		return fmt.Errorf("failed to add up the used storage: %w", err)
 	}
 	if used >= m.deps.MaxStoragePerOwner {
-		return apperror.Conflict(fmt.Sprintf("The runs and skills of the workspace's owner take up all of their %d MB of storage, delete some of them first", m.deps.MaxStoragePerOwner>>20))
+		return apperror.Conflict(fmt.Sprintf("The runs, skills and jobs of the workspace's owner take up all of their %d MB of storage, delete some of them first", m.deps.MaxStoragePerOwner>>20))
 	}
 	return nil
 }

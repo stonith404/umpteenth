@@ -820,11 +820,24 @@ func (m *Module) ForJob(jobID string) *StateStore {
 func (s *StateStore) Get(ctx context.Context, key string) (string, bool, error) {
 	row, err := s.queries.GetState(ctx, jobsdb.GetStateParams{JobID: s.jobID, Key: key})
 	if database.IsNotFound(err) {
-		return "", false, nil
+		return "", false, s.checkNotDeleted(ctx)
 	} else if err != nil {
 		return "", false, err
 	}
 	return row.Value, true, nil
+}
+
+// checkNotDeleted tells state that was never written from state that went away with its job
+// A run that still executes must not mistake the latter for a first run and repeat what earlier runs did
+func (s *StateStore) checkNotDeleted(ctx context.Context) error {
+	job, err := s.queries.GetJobUnscoped(ctx, s.jobID)
+	if err != nil {
+		return fmt.Errorf("failed to load job: %w", err)
+	}
+	if job.ArchivedAt != nil {
+		return apperror.NotFound("Job")
+	}
+	return nil
 }
 
 func (s *StateStore) Set(ctx context.Context, key, value string) error {
@@ -848,9 +861,12 @@ func (s *StateStore) set(ctx context.Context, key, value string, base *int64) er
 		q := jobsdb.New(tx)
 
 		// Writes from other replicas take turns on the job's row, so the state they leave behind together stays within the limits each of them checks
-		err := q.LockStateForWrite(ctx, s.jobID)
+		locked, err := q.LockStateForWrite(ctx, s.jobID)
 		if err != nil {
 			return fmt.Errorf("failed to lock state: %w", err)
+		}
+		if locked == 0 {
+			return apperror.NotFound("Job")
 		}
 		usage, err := q.StateUsage(ctx, s.jobID)
 		if err != nil {
@@ -961,6 +977,9 @@ func (s *StateStore) List(ctx context.Context) (map[string]string, error) {
 	rows, err := s.queries.ListState(ctx, s.jobID)
 	if err != nil {
 		return nil, err
+	}
+	if len(rows) == 0 {
+		return nil, s.checkNotDeleted(ctx)
 	}
 	out := make(map[string]string, len(rows))
 	for _, r := range rows {

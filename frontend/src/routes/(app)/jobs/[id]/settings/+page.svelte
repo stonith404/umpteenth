@@ -32,7 +32,7 @@
 		openConfirmDialog({
 			title: `Delete ${job.name}`,
 			message:
-				'The job stops running and disappears from lists. Its past runs stay available in the run history.',
+				'The job stops running, and its state and playbook are deleted for good. Its past runs stay available in the run history.',
 			confirm: {
 				label: 'Delete job',
 				destructive: true,
@@ -134,7 +134,8 @@
 			actions={[
 				{
 					title: 'Delete this job',
-					description: 'Stops the schedule and the webhook. Past runs and their outputs are kept.',
+					description:
+						'Stops the schedule and the webhook, and deletes its state and playbook. Past runs and their outputs are kept.',
 					label: 'Delete job',
 					icon: TrashIcon,
 					onclick: confirmDelete

@@ -233,3 +233,22 @@ func TestWhatARunItselfHoldsCountsAsStorage(t *testing.T) {
 	require.NoError(t, m.Delete(ctx, wid, finished))
 	require.NoError(t, m.CheckTrigger(ctx, wid))
 }
+
+func TestStateAndPlaybooksOfExistingJobsCountAsStorage(t *testing.T) {
+	m, db, _ := newSlotsFixture(t, 0)
+	ctx := t.Context()
+	m.deps.MaxStoragePerOwner = 1 << 20
+	wid := testutil.SeedWorkspace(t, db)
+	job := testutil.SeedJob(t, db, wid, "skip")
+
+	// Half of the storage each, in bytes rather than characters
+	half := strings.Repeat("ü", 1<<18)
+	testutil.Exec(t, db, "INSERT INTO job_state (job_id, key, value, updated_at) VALUES ($1, 'k', $2, 0)", job, half)
+	require.NoError(t, m.CheckTrigger(ctx, wid))
+	testutil.Exec(t, db, "INSERT INTO playbook_versions (job_id, version, content, author, created_at) VALUES ($1, 1, $2, 'rollback', 0)", job, half)
+	assert.True(t, apperror.IsCode(m.CheckTrigger(ctx, wid), apperror.CodeConflict))
+
+	// Jobs deleted before their data went with them can't hold the owner's storage forever
+	testutil.Exec(t, db, "UPDATE jobs SET archived_at = 1 WHERE id = $1", job)
+	require.NoError(t, m.CheckTrigger(ctx, wid))
+}

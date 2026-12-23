@@ -159,7 +159,7 @@ func (q *Queries) ListStats(ctx context.Context, jobID string) ([]ListStatsRow, 
 
 const nextVersion = `-- name: NextVersion :one
 UPDATE jobs SET playbook_version = playbook_version + 1, updated_at = $1
-WHERE workspace_id = $2 AND id = $3
+WHERE workspace_id = $2 AND id = $3 AND archived_at IS NULL
 RETURNING playbook_version
 `
 
@@ -170,6 +170,7 @@ type NextVersionParams struct {
 }
 
 // Every version is saved through here, so the job's version is always its newest one, and bumping it locks the job's row so concurrent saves take turns
+// A deleted job gets no more versions, since nobody could delete them
 func (q *Queries) NextVersion(ctx context.Context, arg NextVersionParams) (int64, error) {
 	row := q.db.QueryRowContext(ctx, nextVersion, arg.UpdatedAt, arg.WorkspaceID, arg.JobID)
 	var playbook_version int64

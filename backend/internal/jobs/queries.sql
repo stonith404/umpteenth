@@ -40,10 +40,11 @@ UPDATE jobs SET webhook_token_hash = sqlc.narg(webhook_token_hash), updated_at =
 -- name: GetState :one
 SELECT value, updated_at FROM job_state WHERE job_id = sqlc.arg(job_id) AND key = sqlc.arg(key);
 
--- name: LockStateForWrite :exec
+-- name: LockStateForWrite :execrows
 -- Writes to one job's state take turns on the job's row, so concurrent writes can't together pass a limit that each of them checks alone
 -- unscoped: a state store belongs to a job its caller already reached through its workspace
-UPDATE jobs SET updated_at = updated_at WHERE id = sqlc.arg(job_id);
+-- A deleted job takes no more state, since nobody could delete it
+UPDATE jobs SET updated_at = updated_at WHERE id = sqlc.arg(job_id) AND archived_at IS NULL;
 
 -- name: StateUsage :one
 -- Sizes are counted in bytes like Go's len, since LENGTH counts characters
@@ -62,6 +63,12 @@ SELECT key, value FROM job_state WHERE job_id = sqlc.arg(job_id);
 
 -- name: DeleteState :execrows
 DELETE FROM job_state WHERE job_id = sqlc.arg(job_id) AND key = sqlc.arg(key);
+
+-- name: DeleteJobState :exec
+DELETE FROM job_state WHERE job_id = sqlc.arg(job_id);
+
+-- name: DeletePlaybook :exec
+DELETE FROM playbook_versions WHERE job_id = sqlc.arg(job_id);
 
 -- name: ListActiveRunsForJob :many
 -- In the order the runs were created, so the job actor can queue runs its state lost in the order they were triggered

@@ -280,7 +280,7 @@ func initServices(ctx context.Context, cfg *config.Config, db *database.DB, acto
 
 	// Modules the jobs module depends on also call back into it, which closes the cycle once it exists
 	svc.runs.SetJobs(svc.jobs, notifiers{svc.jobs, svc.runs, svc.notifications})
-	svc.playbook.SetDependencies(svc.jobs, svc.images)
+	svc.playbook.SetDependencies(svc.jobs, svc.images, svc.runs.CheckStorage)
 	svc.secrets.SetJobs(svc.jobs)
 	svc.mcpServers.SetJobs(svc.jobs)
 	svc.skills.SetJobs(svc.jobs)

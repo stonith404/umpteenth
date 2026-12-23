@@ -7,8 +7,9 @@ SELECT playbook_version FROM jobs WHERE id = sqlc.arg(job_id);
 
 -- name: NextVersion :one
 -- Every version is saved through here, so the job's version is always its newest one, and bumping it locks the job's row so concurrent saves take turns
+-- A deleted job gets no more versions, since nobody could delete them
 UPDATE jobs SET playbook_version = playbook_version + 1, updated_at = sqlc.arg(updated_at)
-WHERE workspace_id = sqlc.arg(workspace_id) AND id = sqlc.arg(job_id)
+WHERE workspace_id = sqlc.arg(workspace_id) AND id = sqlc.arg(job_id) AND archived_at IS NULL
 RETURNING playbook_version;
 
 -- name: InsertVersion :exec
