@@ -12,6 +12,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/require"
 
@@ -138,5 +139,53 @@ func TestMessagesWithTooManyValuesAreRefused(t *testing.T) {
 		})
 		_, _, err := s.Call(t.Context(), "t", nil)
 		require.Error(t, err)
+	})
+}
+
+// requireCloses fails unless the session closes soon after the grace period
+func requireCloses(t *testing.T, s *Session) {
+	t.Helper()
+	closed := make(chan struct{})
+	go func() {
+		s.Close()
+		close(closed)
+	}()
+	select {
+	case <-closed:
+	case <-time.After(closeGrace + 5*time.Second):
+		require.Fail(t, "the session didn't close")
+	}
+}
+
+func TestSessionsCloseWithoutTheServersHelp(t *testing.T) {
+	const ping = `{"jsonrpc":"2.0","id":"ping","method":"ping"}`
+	const tools = `{"jsonrpc":"2.0","id":%s,"result":{"tools":[]}}`
+
+	t.Run("HTTP", func(t *testing.T) {
+		replied := make(chan struct{})
+		s := hostileHTTP(t, func(w http.ResponseWriter, r *http.Request, req rpcRequest) {
+			// The reply to the ping is never answered, which keeps the SDK waiting for it to be delivered
+			if req.Method == "" {
+				close(replied)
+				<-r.Context().Done()
+				return
+			}
+			w.Header().Set("Content-Type", "text/event-stream")
+			_, _ = fmt.Fprintf(w, "data: "+ping+"\n\ndata: "+tools+"\n\n", req.ID)
+		})
+		_, err := s.Tools(t.Context(), &ToolBudget{})
+		require.NoError(t, err)
+		<-replied
+		requireCloses(t, s)
+	})
+
+	t.Run("stdio", func(t *testing.T) {
+		s := hostileStdio(t, func(w io.Writer, req rpcRequest) bool {
+			_, _ = fmt.Fprintf(w, ping+"\n"+tools+"\n", req.ID)
+			return false
+		})
+		_, err := s.Tools(t.Context(), &ToolBudget{})
+		require.NoError(t, err)
+		requireCloses(t, s)
 	})
 }

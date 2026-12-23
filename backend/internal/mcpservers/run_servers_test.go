@@ -8,6 +8,7 @@ import (
 	"net/http/httptest"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
 	"github.com/stretchr/testify/assert"
@@ -15,6 +16,7 @@ import (
 
 	"github.com/stonith404/umpteenth/backend/internal/agent"
 	"github.com/stonith404/umpteenth/backend/internal/events"
+	"github.com/stonith404/umpteenth/backend/internal/llm"
 	"github.com/stonith404/umpteenth/backend/internal/mcp"
 	"github.com/stonith404/umpteenth/backend/internal/runner"
 	"github.com/stonith404/umpteenth/backend/internal/testutil"
@@ -117,6 +119,23 @@ func TestRunServersConnectOnFirstUse(t *testing.T) {
 	before := beta.count.Load()
 	assert.Empty(t, closed.Connect(""))
 	assert.Equal(t, before, beta.count.Load())
+}
+
+func TestSessionsCloseOnceTheRunEnds(t *testing.T) {
+	m, ctx, wid := newTestModule(t)
+	jobID := testutil.SeedJob(t, m.db, wid, "skip")
+	attach(t, m, ctx, jobID, "alpha", newCountingServer(t, "first").URL+"/mcp")
+	runCtx, stop := context.WithCancel(ctx)
+	set, err := m.ToolsForRun(runCtx, runner.RunContext{Run: runner.Run{WorkspaceID: wid, JobID: jobID}, Emit: new(runEvents).emit})
+	require.NoError(t, err)
+	t.Cleanup(set.Close)
+	tools := set.Connect("alpha")
+	require.Len(t, tools, 1)
+	require.False(t, tools[0].Run(ctx, llm.ToolCall{}).IsError)
+
+	// The set is only closed once the run's last tool call returned, so a call that hangs needs its session closed before
+	stop()
+	require.Eventually(t, func() bool { return tools[0].Run(ctx, llm.ToolCall{}).IsError }, 5*time.Second, 10*time.Millisecond)
 }
 
 func TestRunServersReportAFailedServerOnce(t *testing.T) {

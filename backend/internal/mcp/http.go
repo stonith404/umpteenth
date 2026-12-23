@@ -1,6 +1,8 @@
 package mcp
 
 import (
+	"context"
+	"io"
 	"mime"
 	"net/http"
 
@@ -15,16 +17,23 @@ const (
 	maxMessageValues = 100_000
 )
 
-// responseLimitTransport applies the message limits to the responses of an HTTP server
-type responseLimitTransport struct {
-	base http.RoundTripper
+// sessionTransport applies the message limits to the responses of an HTTP server, and ends its requests with the session
+type sessionTransport struct {
+	base    http.RoundTripper
+	session context.Context
 }
 
-func (t *responseLimitTransport) RoundTrip(req *http.Request) (*http.Response, error) {
-	resp, err := t.base.RoundTrip(req)
+func (t *sessionTransport) RoundTrip(req *http.Request) (*http.Response, error) {
+	// The request also covers reading the response, so it is only released with the body
+	ctx, cancel := context.WithCancel(req.Context())
+	stop := context.AfterFunc(t.session, cancel)
+	release := func() { stop(); cancel() }
+	resp, err := t.base.RoundTrip(req.WithContext(ctx))
 	if err != nil {
+		release()
 		return nil, err
 	}
+	resp.Body = &releasingBody{ReadCloser: resp.Body, release: release}
 
 	// The SDK reads every successful GET as an event stream whatever its content type says, while even event streams with an error status are read in full
 	mediaType, _, _ := mime.ParseMediaType(resp.Header.Get("Content-Type"))
@@ -36,4 +45,14 @@ func (t *responseLimitTransport) RoundTrip(req *http.Request) (*http.Response, e
 	}
 	resp.Body = egress.LimitValues(resp.Body, maxMessageValues, events)
 	return resp, nil
+}
+
+type releasingBody struct {
+	io.ReadCloser
+	release func()
+}
+
+func (b *releasingBody) Close() error {
+	defer b.release()
+	return b.ReadCloser.Close()
 }

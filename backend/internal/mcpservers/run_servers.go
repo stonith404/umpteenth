@@ -69,7 +69,7 @@ func (s *runServers) Unavailable(server string) (string, bool) {
 
 // Close implements runner.RunTools
 func (s *runServers) Close() {
-	// Cancelling first ends a connection still in progress, so closing never waits for a slow server
+	// Cancelling first ends a connection still in progress and starts closing every session, so closing never waits for one slow server after another
 	s.cancel()
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -117,6 +117,9 @@ func (s *runServers) connect(row mcpserversdb.ListJobServersRow) {
 		s.skip(row.Name, connectError(err), fmt.Sprintf("MCP server %s is unavailable: %s", row.Name, connectError(err)))
 		return
 	}
+
+	// A tool call can hang past the end of the run when a stdio server stops reading, and only closing the session ends it then
+	context.AfterFunc(s.ctx, session.Close)
 
 	// The server's tools become callable, and the timeline shows how long it took to start
 	s.budget = nextBudget

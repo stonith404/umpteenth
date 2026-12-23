@@ -56,7 +56,7 @@ func TestHTTPResponseLimitsKeepSSEStreamsOpen(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			body := &countingBody{remaining: maxMessageBytes + 1}
-			transport := &responseLimitTransport{base: roundTripFunc(func(*http.Request) (*http.Response, error) {
+			transport := &sessionTransport{session: t.Context(), base: roundTripFunc(func(*http.Request) (*http.Response, error) {
 				return &http.Response{StatusCode: tc.status, Header: http.Header{"Content-Type": []string{tc.contentType}}, Body: body}, nil
 			})}
 			req, err := http.NewRequestWithContext(context.Background(), tc.method, "https://mcp.example.com", nil)

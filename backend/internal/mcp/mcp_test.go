@@ -39,7 +39,7 @@ func hostileSession(t *testing.T, list func(cursor string) *sdk.ListToolsResult)
 	cs, err := sdk.NewClient(&sdk.Implementation{Name: "test", Version: "1"}, nil).Connect(t.Context(), clientTransport, nil)
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = cs.Close() })
-	return &Session{cfg: ServerConfig{Name: "hostile"}, cs: cs}
+	return &Session{cfg: ServerConfig{Name: "hostile"}, cs: cs, abort: func() {}}
 }
 
 func TestDuplicateToolNamesAreListedOnce(t *testing.T) {

@@ -15,6 +15,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"time"
 
 	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
 
@@ -57,12 +58,14 @@ type ToolInfo struct {
 
 // Session is a connection to one MCP server
 type Session struct {
-	cfg  ServerConfig
-	cs   *sdk.ClientSession
-	proc sandbox.Process
-	// cancel ends the context a legacy SSE stream was opened with, which outlives the caller's context
-	cancel context.CancelFunc
+	cfg ServerConfig
+	cs  *sdk.ClientSession
+	// abort cuts the connection off, by killing a stdio server or ending every open request to an HTTP server
+	abort func()
 }
+
+// closeGrace is how long a server gets to answer what is still open when its session closes
+const closeGrace = 2 * time.Second
 
 // Manager opens MCP sessions with the host-side egress guard applied
 type Manager struct {
@@ -101,7 +104,12 @@ func (m *Manager) connectHTTP(ctx context.Context, cfg ServerConfig) (*Session, 
 	}
 	serverOrigin := origin(endpoint)
 	httpClient := m.guard.HTTPClient(0)
-	recorder := &unauthorizedRecorder{base: &responseLimitTransport{base: httpClient.Transport}}
+
+	// Requests live as long as the session at most, and until it is open as long as the caller's context, since the SDK waits for them when it closes a failed connection
+	sessionCtx, abort := context.WithCancel(context.WithoutCancel(ctx))
+	stop := context.AfterFunc(ctx, abort)
+	defer stop()
+	recorder := &unauthorizedRecorder{base: &sessionTransport{base: httpClient.Transport, session: sessionCtx}}
 	var transport http.RoundTripper = recorder
 	if cfg.OAuth != nil {
 		transport = &oauthTransport{base: transport, origin: serverOrigin, tokens: cfg.OAuth}
@@ -110,16 +118,10 @@ func (m *Manager) connectHTTP(ctx context.Context, cfg ServerConfig) (*Session, 
 
 	// Streamable HTTP is the current transport; the legacy SSE transport is tried for older servers
 	cs, err := newClient().Connect(ctx, &sdk.StreamableClientTransport{Endpoint: cfg.URL, HTTPClient: httpClient, DisableStandaloneSSE: true, MaxRetries: 2, MaxEventSize: maxMessageBytes}, nil)
-	var cancel context.CancelFunc
 	if err != nil {
-		// The legacy SSE stream stays bound to the context it was opened with, and callers end theirs once the tools are listed
-		// The stream therefore gets a context that only ends with the session, while the caller's context still bounds the handshake
-		sseCtx, sseCancel := context.WithCancel(context.WithoutCancel(ctx))
-		stop := context.AfterFunc(ctx, sseCancel)
-		legacy, legacyErr := newClient().Connect(sseCtx, &sdk.SSEClientTransport{Endpoint: cfg.URL, HTTPClient: httpClient, MaxEventSize: maxMessageBytes}, nil)
-		stop()
+		legacy, legacyErr := newClient().Connect(ctx, &sdk.SSEClientTransport{Endpoint: cfg.URL, HTTPClient: httpClient, MaxEventSize: maxMessageBytes}, nil)
 		if legacyErr != nil {
-			sseCancel()
+			abort()
 			// A 401 is reported as such, so callers can tell a missing login from an unreachable server
 			if recorder.sawUnauthorized() && !errors.Is(err, ErrLoginExpired) {
 				return nil, fmt.Errorf("failed to connect to %s: %w", cfg.Name, ErrUnauthorized)
@@ -127,9 +129,8 @@ func (m *Manager) connectHTTP(ctx context.Context, cfg ServerConfig) (*Session, 
 			return nil, fmt.Errorf("failed to connect to %s: %w", cfg.Name, err)
 		}
 		cs = legacy
-		cancel = sseCancel
 	}
-	return &Session{cfg: cfg, cs: cs, cancel: cancel}, nil
+	return &Session{cfg: cfg, cs: cs, abort: abort}, nil
 }
 
 // connectStdio launches the server inside the sandbox as the mcp user, so the agent cannot read its environment
@@ -147,17 +148,22 @@ func connectStdio(ctx context.Context, cfg ServerConfig, sb sandbox.Sandbox) (*S
 	}
 	go func() { _, _ = io.Copy(stderr, proc.Stderr()) }()
 
+	// The SDK waits for the server when it closes a failed connection, so the server is killed once the caller gives up
+	abort := func() { _ = proc.Kill() }
+	stop := context.AfterFunc(ctx, abort)
+	defer stop()
+
 	stdout := egress.LimitValues(io.NopCloser(proc.Stdout()), maxMessageValues, false)
 	cs, err := newClient().Connect(ctx, &sdk.IOTransport{Reader: stdout, Writer: proc.Stdin(), MaxLineLength: maxMessageBytes}, nil)
 	if err != nil {
-		_ = proc.Kill()
+		abort()
 		msg := strings.TrimSpace(stderr.String())
 		if msg != "" {
 			return nil, fmt.Errorf("failed to initialize %s: %w (stderr: %s)", cfg.Name, err, msg)
 		}
 		return nil, fmt.Errorf("failed to initialize %s: %w", cfg.Name, err)
 	}
-	return &Session{cfg: cfg, cs: cs, proc: proc}, nil
+	return &Session{cfg: cfg, cs: cs, abort: abort}, nil
 }
 
 // Tool discovery limits bound the memory retained from an untrusted MCP server
@@ -251,14 +257,12 @@ func (s *Session) Call(ctx context.Context, tool string, args json.RawMessage) (
 }
 
 // Close ends the session and stops a stdio server
+// The SDK waits until every message is delivered, which a server that stops reading would put off forever, so the connection is cut off after a grace period
 func (s *Session) Close() {
+	timer := time.AfterFunc(closeGrace, s.abort)
+	defer timer.Stop()
 	_ = s.cs.Close()
-	if s.cancel != nil {
-		s.cancel()
-	}
-	if s.proc != nil {
-		_ = s.proc.Kill()
-	}
+	s.abort()
 }
 
 func renderResult(res *sdk.CallToolResult) string {
