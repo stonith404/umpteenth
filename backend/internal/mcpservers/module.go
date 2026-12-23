@@ -40,7 +40,7 @@ type JobChecker interface {
 	JobExists(ctx context.Context, workspaceID, jobID string) error
 }
 
-// RateLimiter decides whether a test may start a sandbox
+// RateLimiter decides whether a server test may start
 type RateLimiter interface {
 	Allow(ctx context.Context, key string) (bool, time.Duration, error)
 }
@@ -58,7 +58,7 @@ type Dependencies struct {
 	DefaultImage func(ctx context.Context, workspaceID string) string
 	// GrantProxy lets the test sandbox reach the internet through the egress proxy until revoke is called
 	GrantProxy func(workspaceID, token string) (revoke func())
-	// TestLimiter bounds the test sandboxes per person and workspace, which runs.max_concurrent doesn't count; nil admits every test
+	// TestLimiter bounds the server tests per person, which runs.max_concurrent doesn't count; nil admits every test
 	TestLimiter RateLimiter
 }
 
@@ -68,7 +68,7 @@ type Module struct {
 	queries  *mcpserversdb.Queries
 	manager  *mcp.Manager
 	oauthKey []byte
-	// tests counts each person's running test sandboxes
+	// tests counts each person's running server tests
 	tests *shares.Shares
 
 	// tokens caches each server's OAuth token refresher by server ID
@@ -440,6 +440,19 @@ func (m *Module) test(ctx context.Context, in *idInput) (*testOutput, error) {
 	} else if err != nil {
 		return nil, err
 	}
+
+	// Tests skip the run queue and its concurrency limit, and what a server answers takes memory on the host, so each person may start only a few of them a minute and run two at once on a replica, over all workspaces
+	caller := principal.CallerID(ctx)
+	err = middleware.CheckRateLimit(ctx, m.deps.TestLimiter, "mcp-test:"+caller)
+	if err != nil {
+		return nil, err
+	}
+	release, ok := m.tests.Acquire(caller)
+	if !ok {
+		return nil, apperror.New(apperror.CodeRateLimited, http.StatusTooManyRequests, "Two of your MCP server tests are running already, try again once one of them has finished")
+	}
+	defer release()
+
 	cfg, err := m.serverConfig(ctx, wid, s, nil)
 	if err != nil {
 		return nil, err
@@ -456,18 +469,6 @@ func (m *Module) test(ctx context.Context, in *idInput) (*testOutput, error) {
 		if m.deps.Adapter == nil {
 			return nil, apperror.Unsupported("No sandbox adapter is available to test stdio servers")
 		}
-
-		// Test sandboxes skip the run queue and its concurrency limit, so each person may start only a few of them a minute and run two at once on a replica, over all workspaces
-		caller := principal.CallerID(ctx)
-		err = middleware.CheckRateLimit(ctx, m.deps.TestLimiter, "mcp-test:"+caller)
-		if err != nil {
-			return nil, err
-		}
-		release, ok := m.tests.Acquire(caller)
-		if !ok {
-			return nil, apperror.New(apperror.CodeRateLimited, http.StatusTooManyRequests, "Two of your MCP server tests are running already, try again once one of them has finished")
-		}
-		defer release()
 
 		// The test sandbox reaches the internet through the egress proxy, so a server started with npx or uvx can install itself
 		token := crypto.RandomToken(32)

@@ -38,7 +38,7 @@ func (c *countingAdapter) Create(ctx context.Context, spec sandbox.Spec) (sandbo
 	return c.Adapter.Create(ctx, spec)
 }
 
-func TestStdioTestsAreRateLimitedBeforeTheSandboxStarts(t *testing.T) {
+func TestServerTestsAreRateLimitedBeforeTheyConnect(t *testing.T) {
 	m, ctx, _ := newTestModule(t)
 	adapter := &countingAdapter{Adapter: fake.New()}
 	m.deps.Adapter = adapter
@@ -51,11 +51,10 @@ func TestStdioTestsAreRateLimitedBeforeTheSandboxStarts(t *testing.T) {
 	require.True(t, apperror.IsCode(err, apperror.CodeRateLimited), err)
 	require.Zero(t, adapter.created)
 
-	// An HTTP server needs no sandbox, so its test isn't limited
+	// The answers of an HTTP server take memory on the host, so its test counts as well
 	remote := addServer(t, m, ctx, serverBody{Name: "remote", Transport: "http", URL: "http://127.0.0.1:1/mcp"})
-	out, err := m.test(ctx, &idInput{ID: remote.ID})
-	require.NoError(t, err)
-	require.False(t, out.Body.OK)
+	_, err = m.test(ctx, &idInput{ID: remote.ID})
+	require.True(t, apperror.IsCode(err, apperror.CodeRateLimited), err)
 }
 
 // blockingAdapter keeps every test sandbox starting until the test ends its context

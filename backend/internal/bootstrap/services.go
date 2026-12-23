@@ -109,7 +109,7 @@ func initServices(ctx context.Context, cfg *config.Config, db *database.DB, acto
 	if err != nil {
 		return nil, err
 	}
-	// Compiling a job and testing a stdio MCP server call a model or start a sandbox that no run or spend limit counts, so each person gets a few of each a minute
+	// Compiling a job and testing an MCP server call a model, start a sandbox or read what a server sends, which no run or spend limit counts, so each person gets a few of each a minute
 	expensiveLimiter, err := newRateLimiter(actors, "expensive", 5, 5)
 	if err != nil {
 		return nil, err
