@@ -83,7 +83,7 @@ The job's **Network** setting and its **Allow private network** switch set what 
 | **Unrestricted network** | Yes | Yes | Yes |
 
 **Private networks** are ranges such as `10.0.0.0/8`, `192.168.0.0/16`, `100.64.0.0/10` and `fc00::/7`.
-**Cloud metadata** is `169.254.0.0/16`, `100.100.100.200` and `fd00:ec2::254`, and the egress proxy never connects to it or to a loopback address, with or without **Allow private network**.
+**Cloud metadata** is `169.254.0.0/16`, `100.100.100.200`, `168.63.129.16`, `fd00:ec2::254`, `fd00:ec2::23`, `fd20:ce::254`, `fd00:c1::a9fe:a9fe` and `fd00:42::42`, and the egress proxy never connects to it or to a loopback address, with or without **Allow private network**.
 A sandbox that may reach the Docker host can reach Umpteenth's published port too, where it needs a session or an API token like any other client.
 
 [Sandboxes](../../guides/sandboxes/#network) explains the settings from a job's point of view.

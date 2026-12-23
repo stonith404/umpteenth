@@ -342,6 +342,7 @@ func TestRefusedAddresses(t *testing.T) {
 		"127.0.0.1":       {true, true},
 		"169.254.169.254": {true, true},
 		"100.100.100.200": {true, true},
+		"168.63.129.16":   {true, true},
 		"0.0.0.0":         {true, true},
 		"0.250.250.254":   {true, false},
 		"198.18.0.1":      {true, false},

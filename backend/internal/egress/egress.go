@@ -239,8 +239,16 @@ var (
 	sharedAddressSpace = netip.MustParsePrefix("100.64.0.0/10")
 	// nat64 addresses reach the IPv4 address in their last 32 bits through a NAT64 gateway
 	nat64 = netip.MustParsePrefix("64:ff9b::/96")
-	// metadataAddrs are cloud metadata services outside the link-local range: Alibaba Cloud's and the IPv6 one of AWS
-	metadataAddrs = []netip.Addr{netip.MustParseAddr("100.100.100.200"), netip.MustParseAddr("fd00:ec2::254")}
+	// metadataAddrs are cloud services outside the link-local range that hand out instance metadata or credentials
+	metadataAddrs = []netip.Addr{
+		netip.MustParseAddr("100.100.100.200"),    // Alibaba Cloud
+		netip.MustParseAddr("168.63.129.16"),      // Azure's WireServer, a public address that only the VM itself reaches
+		netip.MustParseAddr("fd00:ec2::254"),      // AWS
+		netip.MustParseAddr("fd00:ec2::23"),       // AWS, the EKS Pod Identity agent
+		netip.MustParseAddr("fd20:ce::254"),       // Google Cloud
+		netip.MustParseAddr("fd00:c1::a9fe:a9fe"), // Oracle Cloud
+		netip.MustParseAddr("fd00:42::42"),        // Scaleway
+	}
 	// specialRanges are IPv4 ranges that are neither private nor public, where local services live too, such as OrbStack's host at 0.250.250.254 or the benchmarking range some VPNs hand out
 	specialRanges = []netip.Prefix{netip.MustParsePrefix("0.0.0.0/8"), netip.MustParsePrefix("192.0.0.0/24"), netip.MustParsePrefix("198.18.0.0/15"), netip.MustParsePrefix("240.0.0.0/4")}
 )

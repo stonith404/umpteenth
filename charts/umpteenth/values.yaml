@@ -145,6 +145,8 @@ networkPolicy:
     - 192.168.0.0/16
     - 100.64.0.0/10
     - 169.254.0.0/16
+    # Azure's platform endpoint, which hands secrets of a node to anything that runs on it
+    - 168.63.129.16/32
   # Where the cluster DNS runs, which unrestricted sandboxes and builds resolve names with
   dns:
     namespace: kube-system
