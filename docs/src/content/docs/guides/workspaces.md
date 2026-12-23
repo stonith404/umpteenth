@@ -65,7 +65,12 @@ The owner offers the workspace to another member with **Make owner** in the same
 The member accepts it with **Accept ownership** in the **⋯** menu of their own row, which makes them the owner and you an admin, or turns it down with **Decline ownership**.
 
 With workspaces off, **Remove from workspace** is missing, since everyone joins again at their next sign-in.
-Deactivate the user under [**Admin → Users**](#instance-admins) or at your sign-in provider instead.
+Deactivate the user under [**Admin → Users**](#instance-admins) instead.
+
+Someone you remove at your sign-in provider, or from the groups or organizations you allow, can't sign in again but keeps the access they already have.
+Their browser session runs until 7 days after they signed in, and their API tokens work until they expire or you delete them.
+An MCP client they [signed in through the provider](../../reference/mcp-server/#sign-in-through-your-identity-provider) can go on for as long as the provider renews its access token.
+Deactivate them in Umpteenth too, which ends all of these at once.
 
 ## Switch, leave or delete workspaces
 
@@ -83,7 +88,7 @@ Instance admins see everyone who signed in and every workspace under **Admin** i
 You make someone an instance admin in the options of the provider they sign in with, or with **Make instance admin** for a passkey account, as [Sign-in](../../deployment/sign-in/#instance-admins) shows.
 
 **Admin → Users** lists every user with how they sign in, their workspace count and their last sign-in, and **Add user** creates a [passkey account](../../deployment/sign-in/#add-people).
-**Deactivate** in a user's **⋯** menu signs them out everywhere, stops their API tokens and refuses their sign-ins with "Your account has been deactivated, ask an admin to reactivate it".
+**Deactivate** in a user's **⋯** menu signs them out everywhere, stops their API tokens and MCP clients, and refuses their sign-ins with "Your account has been deactivated, ask an admin to reactivate it".
 Jobs of a workspace go on for its other members, but once all of them are deactivated, no schedule or webhook starts a run there and Umpteenth cancels the runs in progress within a minute.
 Their memberships stay, so **Reactivate** in the same menu restores their access.
 Reactivation restores neither old sessions nor revoked invites.
