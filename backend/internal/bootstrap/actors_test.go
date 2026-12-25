@@ -78,13 +78,13 @@ func (r *runningActorHost) awaitReady(timeout time.Duration) (ready bool, exited
 
 // leaveDeadRegistration puts a host registration back as a process killed without unregistering leaves it
 // Its last health check lies a few seconds short of Francis' 20 s deadline, so the dead registration expires quickly
-func leaveDeadRegistration(t *testing.T, db *database.DB, hostID, address string, sinceHealthCheck time.Duration) {
+func leaveDeadRegistration(t *testing.T, db *database.DB, hostID, address string, featureLevel int, sinceHealthCheck time.Duration) {
 	t.Helper()
 	var lastHealthCheck any = time.Now().Add(-sinceHealthCheck).UnixMilli()
 	if db.Engine() == database.EnginePostgres {
 		lastHealthCheck = time.Now().UTC().Add(-sinceHealthCheck)
 	}
-	testutil.Exec(t, db, "INSERT INTO francis_hosts (host_id, host_address, host_last_health_check) VALUES ($1, $2, $3)", hostID, address, lastHealthCheck)
+	testutil.Exec(t, db, "INSERT INTO francis_hosts (host_id, host_address, host_last_health_check, host_feature_level) VALUES ($1, $2, $3, $4)", hostID, address, lastHealthCheck, featureLevel)
 }
 
 // A restarted process finds its own dead registration, which fills the single-host cluster on SQLite and holds its address on Postgres
@@ -97,12 +97,13 @@ func TestActorHostStartsAfterUncleanExit(t *testing.T) {
 	ready, _ := prev.awaitReady(10 * time.Second)
 	require.True(t, ready, "first actor host did not become ready: %v", prev.err)
 	var hostID, address string
-	require.NoError(t, db.QueryRowContext(t.Context(), "SELECT host_id, host_address FROM francis_hosts").Scan(&hostID, &address))
+	var featureLevel int
+	require.NoError(t, db.QueryRowContext(t.Context(), "SELECT host_id, host_address, host_feature_level FROM francis_hosts").Scan(&hostID, &address, &featureLevel))
 
 	// The process dies without unregistering, as after an OOM kill, a panic or SIGKILL, so its registration stays behind until the health check deadline
 	prev.stop()
 	require.NoError(t, prev.err)
-	leaveDeadRegistration(t, db, hostID, address, 17*time.Second)
+	leaveDeadRegistration(t, db, hostID, address, featureLevel, 17*time.Second)
 
 	// The restarted process must come up once the dead registration expires, instead of exiting because the registration is still counted as live
 	next := runActorHost(t, cfg, db)
